@@ -1335,20 +1335,25 @@ def create_video_from_pickled_tracks(video, pickle_file, destfolder="", output_n
     _create_video_from_tracks(video, tracks, destfolder, output_name, pcutoff)
 
 
+def _default_confidence_to_alpha(x, pcutoff: float):
+    if pcutoff == 0:
+        return x
+    return np.clip((x - pcutoff) / (1 - pcutoff), 0, 1)
+
+
 def _get_default_conf_to_alpha(
     confidence_to_alpha: bool,
     pcutoff: float,
 ) -> Callable[[float], float] | None:
-    """Creates the default confidence_to_alpha function."""
+    """Creates the default confidence_to_alpha function.
+
+    A partial of a module-level function rather than a closure, so it can be
+    pickled and sent to the worker processes of create_labeled_video.
+    """
     if not confidence_to_alpha:
         return None
 
-    def default_confidence_to_alpha(x):
-        if pcutoff == 0:
-            return x
-        return np.clip((x - pcutoff) / (1 - pcutoff), 0, 1)
-
-    return default_confidence_to_alpha
+    return partial(_default_confidence_to_alpha, pcutoff=pcutoff)
 
 
 if __name__ == "__main__":

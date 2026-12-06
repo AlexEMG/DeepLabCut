@@ -15,9 +15,11 @@ import subprocess
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pytest
 
 from deeplabcut.core.frame_keys import frame_key, frame_key_width
 from deeplabcut.utils import make_labeled_video
+from deeplabcut.utils.make_labeled_video import _get_default_conf_to_alpha
 
 
 class _FakeVideo:
@@ -74,3 +76,22 @@ def test_create_video_from_pickled_tracks_reads_keys_of_any_width(tmp_path, monk
         "0005.png": [([1.0, 3.0], [2.0, 4.0]), ([11.0], [12.0])],
         "0999.png": [([2.0, 4.0], [3.0, 5.0]), ([], [])],
     }
+
+
+def test_default_conf_to_alpha_disabled():
+    assert _get_default_conf_to_alpha(False, 0.6) is None
+
+
+@pytest.mark.parametrize(
+    "pcutoff, confidence, expected",
+    [
+        (0.6, [0.0, 0.6, 0.8, 1.0], [0.0, 0.0, 0.5, 1.0]),
+        (0.0, [0.0, 0.25, 1.0], [0.0, 0.25, 1.0]),
+    ],
+)
+def test_default_conf_to_alpha_survives_pickling(pcutoff, confidence, expected):
+    # create_labeled_video sends the function to worker processes
+    conf_to_alpha = _get_default_conf_to_alpha(True, pcutoff)
+    restored = pickle.loads(pickle.dumps(conf_to_alpha))
+    for fn in (conf_to_alpha, restored):
+        np.testing.assert_allclose(fn(np.array(confidence)), expected)
