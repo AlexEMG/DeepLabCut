@@ -147,8 +147,8 @@ red - read more here: https://arxiv.org/abs/1909.11229)
 ```{warning}
 The TensorFlow EfficientNet backbones (`efficientnet-b0` to `efficientnet-b6`) are deprecated
 and reached end of life on 1 December 2026. Google no longer serves their ImageNet-pretrained
-weights, so DeepLabCut cannot download them. For new models, use `resnet_50` or the PyTorch
-engine. If you still need an EfficientNet backbone, download its weights from the
+weights, so DeepLabCut cannot download them. For new models, use the PyTorch engine, or
+`resnet_50` to stay on TensorFlow. If you still need an EfficientNet backbone, download its weights from the
 [Internet Archive](https://web.archive.org/web/2025/https://storage.googleapis.com/cloud-tpu-checkpoints/efficientnet/ckptsaug/efficientnet-b0.tar.gz)
 (replace `b0` with your variant) and follow the steps in
 [#3644](https://github.com/DeepLabCut/DeepLabCut/issues/3644).

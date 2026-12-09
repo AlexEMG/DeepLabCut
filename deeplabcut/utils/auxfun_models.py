@@ -66,7 +66,7 @@ def end_of_life_message(modeltype: str) -> str | None:
     return (
         f"The TensorFlow '{modeltype}' backbone is deprecated and reached end of life on 2026-12-01. "
         "It is no longer maintained, and Google no longer serves its ImageNet-pretrained weights. "
-        "Use 'resnet_50' or the PyTorch engine for new models. "
+        "For new models, use the PyTorch engine, or 'resnet_50' to stay on TensorFlow. "
         "See https://github.com/DeepLabCut/DeepLabCut/issues/3644."
     )
 
@@ -146,7 +146,7 @@ def download_weights(modeltype, model_path):
             raise PretrainedWeightsDownloadError(
                 f"Could not download the ImageNet-pretrained weights for '{modeltype}' from {url} ({err}).\n"
                 f"{source}Place the checkpoint files ('{expected.name}*') in '{expected.parent}' yourself, "
-                "or use 'resnet_50' or the PyTorch engine instead."
+                "or switch to the PyTorch engine, or to 'resnet_50' to stay on TensorFlow."
             ) from err
         with tarfile.open(fileobj=BytesIO(response.read()), mode="r:gz") as tar:
             tar.extractall(path=target_dir)
