@@ -833,13 +833,8 @@ def create_training_dataset(
                 * ``mobilenet_v2_0.75``
                 * ``mobilenet_v2_0.5``
                 * ``mobilenet_v2_0.35``
-                * ``efficientnet-b0``
-                * ``efficientnet-b1``
-                * ``efficientnet-b2``
-                * ``efficientnet-b3``
-                * ``efficientnet-b4``
-                * ``efficientnet-b5``
-                * ``efficientnet-b6``
+                * ``efficientnet-b0`` to ``efficientnet-b6``: deprecated, end of life
+                  since 2026-12-01 (see https://github.com/DeepLabCut/DeepLabCut/issues/3644)
             PyTorch (call ``deeplabcut.pose_estimation_pytorch.available_models()`` for
             a complete list)
                 * ``animaltokenpose_base``
@@ -1443,13 +1438,8 @@ def create_training_model_comparison(
             * ``"mobilenet_v2_0.75"``
             * ``"mobilenet_v2_0.5"``
             * ``"mobilenet_v2_0.35"``
-            * ``"efficientnet-b0"``
-            * ``"efficientnet-b1"``
-            * ``"efficientnet-b2"``
-            * ``"efficientnet-b3"``
-            * ``"efficientnet-b4"``
-            * ``"efficientnet-b5"``
-            * ``"efficientnet-b6"``
+            * ``"efficientnet-b0"`` to ``"efficientnet-b6"``: deprecated, end of life
+              since 2026-12-01 (see https://github.com/DeepLabCut/DeepLabCut/issues/3644)
 
             Defaults to ["resnet_50"].
 
@@ -1615,13 +1605,8 @@ def create_training_dataset_from_existing_split(
                 * ``mobilenet_v2_0.75``
                 * ``mobilenet_v2_0.5``
                 * ``mobilenet_v2_0.35``
-                * ``efficientnet-b0``
-                * ``efficientnet-b1``
-                * ``efficientnet-b2``
-                * ``efficientnet-b3``
-                * ``efficientnet-b4``
-                * ``efficientnet-b5``
-                * ``efficientnet-b6``
+                * ``efficientnet-b0`` to ``efficientnet-b6``: deprecated, end of life
+                  since 2026-12-01 (see https://github.com/DeepLabCut/DeepLabCut/issues/3644)
             Currently supported  options for engine=Engine.TF can be obtained by calling
             ``deeplabcut.pose_estimation_pytorch.available_models()``.
 
