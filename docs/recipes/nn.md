@@ -144,6 +144,16 @@ red - read more here: https://arxiv.org/abs/1909.11229)
 
 ### When should I use an EfficientNet?
 
+```{warning}
+The TensorFlow EfficientNet backbones (`efficientnet-b0` to `efficientnet-b6`) are deprecated
+and reached end of life on 1 December 2026. Google no longer serves their ImageNet-pretrained
+weights, so DeepLabCut cannot download them. For new models, use `resnet_50` or the PyTorch
+engine. If you still need an EfficientNet backbone, download its weights from the
+[Internet Archive](https://web.archive.org/web/2025/https://storage.googleapis.com/cloud-tpu-checkpoints/efficientnet/ckptsaug/efficientnet-b0.tar.gz)
+(replace `b0` with your variant) and follow the steps in
+[#3644](https://github.com/DeepLabCut/DeepLabCut/issues/3644).
+```
+
 Built with inverse residual blocks like MobileNets, but more powerful than ResNets, due
 to optimal depth/width/resolution scaling, [EfficientNet](https://arxiv.org/abs/1905.11946) are an excellent choice if you want speed and
 performance. They do require more careful handling though! Especially for small
