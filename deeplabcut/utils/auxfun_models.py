@@ -18,6 +18,7 @@ https://github.com/DeepLabCut/DeepLabCut/blob/master/AUTHORS
 Licensed under GNU Lesser General Public License v3.0
 """
 
+import warnings
 from pathlib import Path
 
 from deeplabcut.utils import auxiliaryfunctions
@@ -42,6 +43,34 @@ MODELTYPE_FILEPATH_MAP = {
 }
 
 
+def warn_if_end_of_life(modeltype: str, stacklevel: int = 2) -> None:
+    """Warns that a TensorFlow backbone has reached end of life.
+
+    Args:
+        modeltype: The TensorFlow ``net_type``, e.g. ``"efficientnet-b0"``.
+        stacklevel: Stack level for the warning, as in ``warnings.warn``.
+    """
+    message = end_of_life_message(modeltype)
+    if message is not None:
+        warnings.warn(message, FutureWarning, stacklevel=stacklevel + 1)
+
+
+def end_of_life_message(modeltype: str) -> str | None:
+    """Returns the end-of-life notice for a TensorFlow backbone, or None if it is supported.
+
+    Args:
+        modeltype: The TensorFlow ``net_type``, e.g. ``"efficientnet-b0"``.
+    """
+    if not modeltype.startswith("efficientnet"):
+        return None
+    return (
+        f"The TensorFlow '{modeltype}' backbone is deprecated and reached end of life on 2026-12-01. "
+        "It is no longer maintained, and Google no longer serves its ImageNet-pretrained weights. "
+        "Use 'resnet_50' or the PyTorch engine for new models. "
+        "See https://github.com/DeepLabCut/DeepLabCut/issues/3644."
+    )
+
+
 # NOTE @deruyter92 2026-07-09: This is only used in TensorFlow code.
 def check_for_weights(modeltype, parent_path) -> str:
     """Gets local path to network weights and checks if they are present.
@@ -55,6 +84,8 @@ def check_for_weights(modeltype, parent_path) -> str:
         )
         # Exit the function early if an unknown modeltype is provided.
         return str(parent_path)
+
+    warn_if_end_of_life(modeltype, stacklevel=3)
 
     exists = False
     model_path = parent_path / MODELTYPE_FILEPATH_MAP[modeltype]
@@ -106,9 +137,15 @@ def download_weights(modeltype, model_path):
             response = urllib.request.urlopen(url)
         except (urllib.error.URLError, TimeoutError) as err:
             expected = target_dir / MODELTYPE_FILEPATH_MAP[modeltype].relative_to(MODEL_BASE_PATH)
+            source = ""
+            if "efficientnet" in modeltype:
+                source = (
+                    f"An archived copy is at https://web.archive.org/web/2025/{url} "
+                    "(see https://github.com/DeepLabCut/DeepLabCut/issues/3644). "
+                )
             raise PretrainedWeightsDownloadError(
                 f"Could not download the ImageNet-pretrained weights for '{modeltype}' from {url} ({err}).\n"
-                f"Place the checkpoint files ('{expected.name}*') in '{expected.parent}' yourself, "
+                f"{source}Place the checkpoint files ('{expected.name}*') in '{expected.parent}' yourself, "
                 "or use 'resnet_50' or the PyTorch engine instead."
             ) from err
         with tarfile.open(fileobj=BytesIO(response.read()), mode="r:gz") as tar:
