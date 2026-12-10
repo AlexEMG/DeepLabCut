@@ -465,6 +465,44 @@ def test_evaluate_snapshot_per_bodypart_pcutoff_with_comparison_bodyparts(
     np.testing.assert_almost_equal(results["rmse_pcutoff"], expected)
 
 
+@patch("deeplabcut.pose_estimation_pytorch.apis.evaluation.predict", PREDICT)
+@pytest.mark.parametrize(
+    "comparison_bodyparts, expected_bodyparts, expected_unique",
+    [
+        (None, [10.0, 11.0], [20.0, 21.0]),
+        (["ear"], [11.0], []),
+        (["ear", "top_left"], [11.0], [20.0]),
+        (["top_left"], [], [20.0]),
+    ],
+)
+def test_evaluate_returns_predictions_for_the_compared_bodyparts(
+    comparison_bodyparts: list[str] | None,
+    expected_bodyparts: list[float],
+    expected_unique: list[float],
+) -> None:
+    """The returned predictions only hold the compared bodyparts and unique bodyparts,
+    as `evaluate_snapshot` builds the predictions dataframe from them.
+
+    Synthetic data: the x coordinate of each predicted keypoint identifies it.
+    """
+    bodyparts, unique_bodyparts = ["nose", "ear"], ["top_left", "top_right"]
+    img = "img000.png"
+    gt, gt_unique = {img: np.zeros((1, 2, 3))}, {img: np.zeros((1, 2, 3))}
+    gt[img][..., 2] = 2
+    gt_unique[img][..., 2] = 2
+    pred, pred_unique = np.zeros((1, 2, 3)), np.zeros((1, 2, 3))
+    pred[0, :, 0] = [10.0, 11.0]
+    pred_unique[0, :, 0] = [20.0, 21.0]
+    pred[..., 2] = pred_unique[..., 2] = 0.9
+
+    PREDICT.return_value = {img: {"bodyparts": pred, "unique_bodyparts": pred_unique}}
+    loader = build_mock_loader(gt, 1, bodyparts, gt_unique, unique_bodyparts)
+    _, predictions = apis.evaluate(Mock(), loader, mode="test", comparison_bodyparts=comparison_bodyparts)
+
+    np.testing.assert_array_equal(predictions[img]["bodyparts"][0, :, 0], expected_bodyparts)
+    np.testing.assert_array_equal(predictions[img]["unique_bodyparts"][0, :, 0], expected_unique)
+
+
 ALL_BODYPARTS = data.PoseDatasetParameters(
     bodyparts=["nose", "left_ear", "right_ear"], unique_bpts=["top_left"], individuals=["a"]
 )

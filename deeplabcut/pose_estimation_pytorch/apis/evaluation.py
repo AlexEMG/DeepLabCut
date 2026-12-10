@@ -164,6 +164,7 @@ def evaluate(
 
     # When `comparison_bodyparts` is used, check that the bodyparts used for evaluation
     # make sense; If only unique bodyparts are being evaluated, set them as bodyparts
+    only_unique_bodyparts = False
     if kpt_idx is not None and unique_idx is not None:
         if len(kpt_idx) == 0 and len(unique_idx) == 0:
             unique_err = ""
@@ -176,6 +177,7 @@ def evaluate(
                 f" or select a subset of them to evaluate."
             )
         elif len(kpt_idx) == 0 and len(unique_idx) > 0:
+            only_unique_bodyparts = True
             gt_pose, pred_pose, kpt_idx = gt_unique, pred_unique, unique_idx
             parameters = PoseDatasetParameters(
                 bodyparts=parameters.unique_bpts,
@@ -219,9 +221,16 @@ def evaluate(
         for name, score in id_scores.items():
             results[f"id_head_{name}"] = score
 
-    # Updating poses to be aligned and padded
+    # Updating poses to be aligned and padded, keeping only the evaluated bodyparts
     for image, pose in pred_pose.items():
-        predictions[image]["bodyparts"] = pose
+        if only_unique_bodyparts:
+            # The selected unique bodyparts were evaluated as bodyparts
+            predictions[image]["bodyparts"] = predictions[image]["bodyparts"][:, []]
+            predictions[image]["unique_bodyparts"] = pose
+        else:
+            predictions[image]["bodyparts"] = pose
+            if pred_unique is not None:
+                predictions[image]["unique_bodyparts"] = pred_unique[image]
 
     return results, predictions
 
