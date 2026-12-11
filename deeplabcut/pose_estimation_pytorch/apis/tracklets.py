@@ -308,7 +308,13 @@ def build_tracklets(
                 trackers = mot_tracker.track(xy)
 
             imname = frame_key(index, key_width)
-            trackingutils.fill_tracklets(tracklets, trackers, animals, imname)
+            trackingutils.fill_tracklets(
+                tracklets,
+                trackers,
+                animals,
+                imname,
+                keypoint_inds=keep_inds if track_method == "skeleton" else None,
+            )
 
     return tracklets
 

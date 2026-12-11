@@ -722,7 +722,21 @@ class SORTBox(SORTBase):
         return matches, np.array(unmatched_detections), np.array(unmatched_trackers)
 
 
-def fill_tracklets(tracklets, trackers, animals, imname):
+def fill_tracklets(tracklets, trackers, animals, imname, keypoint_inds=None):
+    """Adds the pose of each tracker in a frame to its tracklet.
+
+    Args:
+        tracklets: The tracklets, mapping tracklet IDs to dicts of frame keys to poses.
+        trackers: One row per tracker: its state, then its ID and the index of the
+            animal it was matched to in this frame (-1 if it wasn't matched).
+        animals: The poses of the animals in this frame.
+        imname: The key of this frame.
+        keypoint_inds: For trackers whose state holds keypoints (the skeleton tracker),
+            the indices of the bodyparts they track. A tracker's own prediction is then
+            stored in the layout of the animals' poses, with a likelihood of 1, no ID
+            (NaN) and NaN for the bodyparts it doesn't track. Otherwise, it is stored
+            flat, with a likelihood of 1 after each pair of values.
+    """
     for content in trackers:
         tracklet_id, pred_id = content[-2:].astype(int)
         if tracklet_id not in tracklets:
@@ -731,7 +745,12 @@ def fill_tracklets(tracklets, trackers, animals, imname):
             tracklets[tracklet_id][imname] = np.asarray(animals[pred_id])
         else:  # Resort to the tracker prediction
             xy = np.asarray(content[:-2])
-            pred = np.insert(xy, range(2, len(xy) + 1, 2), 1)
+            if keypoint_inds is None:
+                pred = np.insert(xy, range(2, len(xy) + 1, 2), 1)
+            else:
+                pred = np.full(np.shape(animals)[1:], np.nan)
+                pred[keypoint_inds, :2] = xy.reshape(-1, 2)
+                pred[keypoint_inds, 2] = 1
             tracklets[tracklet_id][imname] = np.asarray(pred)
 
 

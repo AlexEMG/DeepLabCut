@@ -91,6 +91,14 @@ def test_tracklet_default_identity(tracklet):
     assert tracklet.identity == -1
 
 
+def test_tracklet_identity_ignores_unknown_ids():
+    data = np.zeros((3, 2, 4))
+    data[:, :, 3] = [[1, 1], [np.nan, np.nan], [np.nan, np.nan]]
+    assert Tracklet(data, [0, 1, 2]).identity == 1
+    data[0, :, 3] = np.nan
+    assert Tracklet(data, [0, 1, 2]).identity == -1
+
+
 @pytest.mark.parametrize("tracklet", make_fake_tracklets())
 def test_tracklet_data_access(tracklet):
     np.testing.assert_equal(tracklet.get_data_at(TRACKLET_START), tracklet.data[0])
@@ -193,6 +201,32 @@ def test_stitch_tracklets_excludes_skipped_videos(run_stitch_tracklets, real_tra
     video, written = run_stitch_tracklets(tracklets, min_length=min_length)
     assert written == []
     assert not (video.parent / "videoDLC_scorer_el.h5").exists()
+
+
+def test_stitch_tracklets_weighs_only_known_identities(run_stitch_tracklets, real_tracklets, monkeypatch):
+    """Tracklets without an identity (e.g. holding only a tracker's predictions) aren't
+    favored as matches for each other when other tracklets have identities."""
+    for i in range(3):
+        for pose in real_tracklets[i].values():
+            pose[:, -1] = i
+    build_graph = TrackletStitcher.build_graph
+    weight_funcs = []
+
+    def spy(self, *args, weight_func=None, **kwargs):
+        weight_funcs.append((self, weight_func))
+        return build_graph(self, *args, weight_func=weight_func, **kwargs)
+
+    monkeypatch.setattr(TrackletStitcher, "build_graph", spy)
+    run_stitch_tracklets(real_tracklets)
+
+    [(stitcher, weight_func)] = weight_funcs
+    t1, t2 = sorted(stitcher.tracklets, key=lambda t: t.identity)[:2]
+    assert weight_func(t1, t2) == stitcher.calculate_edge_weight(t1, t2)
+    same, unknown1, unknown2 = (Tracklet(t.data.copy(), t.inds) for t in (t2, t1, t2))
+    same.data[..., 3] = t1.identity
+    assert weight_func(t1, same) == 0.01 * stitcher.calculate_edge_weight(t1, same)
+    unknown1.data[..., 3] = unknown2.data[..., 3] = np.nan
+    assert weight_func(unknown1, unknown2) == stitcher.calculate_edge_weight(unknown1, unknown2)
 
 
 @pytest.mark.parametrize("tracklet", make_fake_tracklets())
@@ -351,3 +385,17 @@ def test_estimate_rank(signal, expected):
     data[:, :, 2] = 1.0
     tracklet = Tracklet(data, np.arange(n_frames))
     assert tracklet.estimate_rank(tol=0.01) == expected
+
+
+def test_from_dict_of_dict_reads_flat_skeleton_predictions():
+    """Older tracklet files hold the skeleton tracker's predictions as flat rows of x, y
+    and likelihood among the `(n_bodyparts, 4)` assemblies (synthetic data)."""
+    pose = np.array([[1.0, 2.0, 0.9, -1], [3.0, 4.0, 0.9, -1]])
+    predicted = np.array([1.5, 2.5, 1.0, 3.5, 4.5, 1.0])
+    tracklets = {"header": None, 0: {"frame0": pose, "frame1": predicted, "frame2": pose}}
+
+    stitcher = TrackletStitcher.from_dict_of_dict(tracklets, n_tracks=1, min_length=3, split_tracklets=False)
+
+    data = stitcher.tracklets[0].data
+    assert data.shape == (3, 2, 4)
+    np.testing.assert_array_equal(data[1], [[1.5, 2.5, 1.0, np.nan], [3.5, 4.5, 1.0, np.nan]])
