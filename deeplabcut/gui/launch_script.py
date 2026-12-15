@@ -22,12 +22,10 @@ Licensed under GNU Lesser General Public License v3.0
 import logging
 import sys
 
-import qdarkstyle
-from qdarkstyle.dark.palette import DarkPalette
 from qtpy import QtWidgets
 from qtpy.QtCore import Qt
 
-from deeplabcut.gui.gui_assets import get_style_qss, icon_from_resource, pixmap_from_resource
+from deeplabcut.gui.gui_assets import icon_from_resource, pixmap_from_resource
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +37,6 @@ def launch_dlc():
     pixmap = pixmap_from_resource("welcome.png").scaledToWidth(int(0.7 * screen_size.width()), Qt.SmoothTransformation)
     splash = QtWidgets.QSplashScreen(pixmap)
     splash.show()
-
-    app.setStyleSheet(get_style_qss())
-    try:
-        app.setStyleSheet(qdarkstyle.load_stylesheet(palette=DarkPalette))
-    except Exception:
-        logger.warning("Could not load the qdarkstyle stylesheet; keeping the bundled style.qss.", exc_info=True)
 
     # Set up a logger and add an stdout handler.
     # A single logger can have many handlers:

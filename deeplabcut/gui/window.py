@@ -18,7 +18,6 @@ from importlib.resources import files
 from importlib.util import find_spec
 from pathlib import Path
 
-import qdarkstyle
 from napari_deeplabcut import __version__ as NAPARI_DLC_VERSION
 from pydantic import ValidationError
 from qtpy import QtCore, QtGui, QtWidgets
@@ -49,7 +48,7 @@ from deeplabcut.gui.dialogs.config_errors import (
     ConfigErrorReport,
     format_config_error,
 )
-from deeplabcut.gui.gui_assets import icon_from_resource, pixmap_from_resource
+from deeplabcut.gui.gui_assets import get_style_qss, icon_from_resource, pixmap_from_resource
 from deeplabcut.gui.tabs import (
     AnalyzeVideos,
     CreateTrainingDataset,
@@ -67,6 +66,7 @@ from deeplabcut.gui.tabs import (
     UnsupervizedIdTracking,
     VideoEditor,
 )
+from deeplabcut.gui.themes import DARK, DEFAULT_THEME, LIGHT, THEMES, Theme, ThemedIcon
 from deeplabcut.gui.utils import UpdateChecker, _build_update_commands, absolute_path
 from deeplabcut.gui.widgets import (
     StreamReceiver,
@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
     engine_change = QtCore.Signal(Engine)
     shuffle_change = QtCore.Signal(int)
     shuffle_created = QtCore.Signal(int)
+    theme_changed = QtCore.Signal(object)  # Theme
 
     def __init__(self, app):
         super().__init__()
@@ -160,9 +161,9 @@ class MainWindow(QMainWindow):
         self.window_set()
         self.default_set()
 
-        names = ["new_project.png", "open.png", "help.png"]
-        self.create_actions(names)
+        self.create_actions()
         self.create_menu_bar()
+        self.apply_theme(DEFAULT_THEME)
         self.load_settings()
         self._toolbar = None
         self.create_toolbar()
@@ -767,12 +768,11 @@ class MainWindow(QMainWindow):
         self.exp_default = ""
         self.loc_default = Path.home()
 
-    def create_actions(self, names):
+    def create_actions(self):
         # Creating action using the first constructor
         self.newAction = QAction(self)
         self.newAction.setText("&New Project...")
 
-        self.newAction.setIcon(icon_from_resource("icons", names[0]))
         self.newAction.setShortcut("Ctrl+N")
         self.newAction.setStatusTip("Create a new project...")
 
@@ -780,7 +780,6 @@ class MainWindow(QMainWindow):
 
         # Creating actions using the second constructor
         self.openAction = QAction("&Open...", self)
-        self.openAction.setIcon(icon_from_resource("icons", names[1]))
         self.openAction.setShortcut("Ctrl+O")
         self.openAction.setStatusTip("Open a project...")
         self.openAction.triggered.connect(self._open_project)
@@ -788,13 +787,15 @@ class MainWindow(QMainWindow):
         self.saveAction = QAction("&Save", self)
         self.exitAction = QAction("&Exit", self)
 
-        self.lightmodeAction = QAction("&Light theme", self)
-        self.lightmodeAction.triggered.connect(self.lightmode)
-        self.darkmodeAction = QAction("&Dark theme", self)
-        self.darkmodeAction.triggered.connect(self.darkmode)
+        # One checkable entry per theme in View → Appearance
+        self.theme_actions = QtGui.QActionGroup(self)
+        for theme in THEMES:
+            action = self.theme_actions.addAction(theme.label)
+            action.setCheckable(True)
+            action.setData(theme.name)
+            action.triggered.connect(lambda _checked=False, theme=theme: self.apply_theme(theme))
 
         self.helpAction = QAction("&Help", self)
-        self.helpAction.setIcon(icon_from_resource("icons", names[2]))
         self.helpAction.setStatusTip("Ask for help...")
         self.helpAction.triggered.connect(self._ask_for_help)
 
@@ -803,6 +804,13 @@ class MainWindow(QMainWindow):
 
         self.check_updates = QAction("&Check for Updates...", self)
         self.check_updates.triggered.connect(lambda: self.check_for_updates(silent=False))
+
+        # Actions whose icon follows the theme, set by apply_theme
+        self._themed_actions = {
+            ThemedIcon.NEW_PROJECT: self.newAction,
+            ThemedIcon.OPEN: self.openAction,
+            ThemedIcon.HELP: self.helpAction,
+        }
 
         self.buildDebugLogAction = create_generate_debug_log_action(
             parent=self,
@@ -833,8 +841,7 @@ class MainWindow(QMainWindow):
         view_menu = QMenu("&View", self)
         mode = view_menu.addMenu("Appearance")
         menu_bar.addMenu(view_menu)
-        mode.addAction(self.lightmodeAction)
-        mode.addAction(self.darkmodeAction)
+        mode.addActions(self.theme_actions.actions())
 
         # Help menu
         help_menu = QMenu("&Help", self)
@@ -845,10 +852,6 @@ class MainWindow(QMainWindow):
         help_menu.addAction(self.check_updates)
         help_menu.addAction(self.aboutAction)
         help_menu.adjustSize()
-
-    def update_menu_bar(self):
-        self.file_menu.removeAction(self.newAction)
-        self.file_menu.removeAction(self.openAction)
 
     def create_toolbar(self):
         self.toolbar.clear()
@@ -895,11 +898,6 @@ class MainWindow(QMainWindow):
         self.toolbar.addWidget(engine_icon)
         self.toolbar.addWidget(engine_label)
         self.toolbar.addWidget(change_engine_widget)
-
-    def remove_action(self):
-        self.toolbar.removeAction(self.newAction)
-        self.toolbar.removeAction(self.openAction)
-        self.toolbar.removeAction(self.helpAction)
 
     def _update_project_state(
         self,
@@ -1233,29 +1231,31 @@ class MainWindow(QMainWindow):
             self._config_monitor.mark_current()
             return True
 
+    def apply_theme(self, theme: Theme) -> None:
+        """Apply ``theme``'s stylesheet and icons, check its menu entry and emit ``theme_changed``.
+
+        If the stylesheet cannot be loaded, the bundled ``style.qss`` is used instead.
+        """
+        try:
+            stylesheet = theme.stylesheet()
+        except Exception:
+            self.logger.warning(
+                "Could not load the %s theme's stylesheet; using the bundled style.qss.", theme.name, exc_info=True
+            )
+            stylesheet = get_style_qss()
+        self.app.setStyleSheet(stylesheet)
+        for icon, action in self._themed_actions.items():
+            action.setIcon(icon_from_resource("icons", theme.icons[icon]))
+        for action in self.theme_actions.actions():
+            action.setChecked(action.data() == theme.name)
+        self.theme = theme
+        self.theme_changed.emit(theme)
+
     def darkmode(self):
-        from qdarkstyle.dark.palette import DarkPalette
-
-        dark_stylesheet = qdarkstyle.load_stylesheet(palette=DarkPalette)
-        self.app.setStyleSheet(dark_stylesheet)
-
-        names = ["new_project2.png", "open2.png", "help2.png"]
-        self.remove_action()
-        self.create_actions(names)
-        self.update_menu_bar()
-        self.create_toolbar()
+        self.apply_theme(DARK)
 
     def lightmode(self):
-        from qdarkstyle.light.palette import LightPalette
-
-        style = qdarkstyle.load_stylesheet(palette=LightPalette)
-        self.app.setStyleSheet(style)
-
-        names = ["new_project.png", "open.png", "help.png"]
-        self.remove_action()
-        self.create_actions(names)
-        self.create_toolbar()
-        self.update_menu_bar()
+        self.apply_theme(LIGHT)
 
     def _discard_partial_project_tabs(self) -> None:
         """Dispose of tabs created during a failed UI-building attempt."""
