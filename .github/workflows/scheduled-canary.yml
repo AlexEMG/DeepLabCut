@@ -1,0 +1,82 @@
+name: Scheduled canary lane
+
+# Runs the canary lane weekly on main and dev, to catch upstream dependency
+# releases that break us without any change in this repository. On a scheduled
+# failure, opens (or comments on) a tracking issue so the failure is not missed:
+# GitHub only notifies whoever last edited the cron line.
+#
+# NOTE: scheduled workflows only run from the default branch (main). This file
+# takes effect once it is on main.
+#
+# This lives apart from canary.yml because reusable workflows cannot request
+# more permissions than their caller: the issues:write job here would otherwise
+# break intelligent-testing.yml (contents: read).
+
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to test (default: the selected branch)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    name: Canary (${{ matrix.ref || github.ref_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJson(github.event_name == 'schedule' && '["main","dev"]' || format('["{0}"]', inputs.ref)) }}
+    uses: ./.github/workflows/canary.yml
+    with:
+      concurrency_key: scheduled-canary
+      ref: ${{ matrix.ref }}
+      # Every cell is signal on a timer: fail on any cell, not just strict ones.
+      continue_on_error: false
+      strict_cells: true
+
+  report-failure:
+    name: Open issue on scheduled failure
+    needs: canary
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open or update tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Scheduled canary lane is failing"
+          label="scheduled canary"
+          gh label create "$label" --color B60205 \
+            --description "Tracking issue for the scheduled canary lane" 2>/dev/null || true
+
+          # "Canary (dev) / ... / build (<cell id>, ...)".
+          failed=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq \
+            '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+              | "| \(.name) | \(.conclusion) |"') \
+            || failed="| (could not list jobs, see the run) | |"
+          summary=$(printf '%s\n' "| Job | Result |" "| --- | --- |" "$failed")
+
+          existing=$(gh issue list --state open --label "$label" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$(printf '%s\n' \
+              "Still failing: [run $GITHUB_RUN_ID]($RUN_URL)" "" "$summary")"
+          else
+            gh issue create --title "$title" --label "$label" --label CI --body "$(printf '%s\n' \
+              "Scheduled canary run failed: [run $GITHUB_RUN_ID]($RUN_URL)" "" "$summary" "" \
+              "The canary lane tests against dependency versions other than the locked ones, so a failure can be linked to an upstream release." "" \
+              "To rerun a fix: Actions -> Scheduled canary lane -> Run workflow, with *ref* set to the correct branch." "" \
+              "Close this issue once fixed; subsequent failures will be added as comments below.")"
+          fi
