@@ -161,6 +161,13 @@ def test_intervals_to_index_converts_merges_and_clips():
     np.testing.assert_array_equal(intervals_to_index([(0, 1)], fps=10, nframes=100, step=3), [0, 3, 6, 9])
 
 
+def test_intervals_to_index_merges_before_step():
+    # Overlapping or adjacent intervals with the same union must give the same frames.
+    expected = np.arange(0, 100, 10)
+    for ranges in ([(0, 100)], [(0, 100), (1, 100)], [(0, 50), (50, 100)], [(50, 100), (0, 60)]):
+        np.testing.assert_array_equal(intervals_to_index(ranges, fps=10, nframes=100, unit="frames", step=10), expected)
+
+
 def test_intervals_to_index_start_inclusive_end_exclusive():
     # 30 fps: frames at 0.1 s (frame 3) and 0.2 s (frame 6); float noise must not add or drop a frame.
     np.testing.assert_array_equal(intervals_to_index([(0.1, 0.2)], fps=30, nframes=100), [3, 4, 5])
@@ -203,6 +210,23 @@ def test_load_intervals_rejects_missing_video_name(tmp_path):
         load_intervals(csv)
 
 
+@pytest.mark.parametrize("name", [None, float("nan"), "", " "])
+def test_load_intervals_rejects_missing_dict_key(name):
+    with pytest.raises(ValueError, match="missing video name"):
+        load_intervals({name: [(0, 1)], "v.mp4": [(2, 3)]})
+
+
+def test_load_intervals_rejects_empty_video_list():
+    with pytest.raises(ValueError, match="No intervals given for 'a.mp4'"):
+        load_intervals({"a.mp4": [], "b.mp4": [(1, 2)]})
+
+
+def test_load_intervals_csv_keeps_video_names_as_text(tmp_path):
+    csv = tmp_path / "trials.csv"
+    csv.write_text("video,start,end\n001,0,1\n")
+    assert load_intervals(csv) == {"001": [(0, 1)]}
+
+
 def test_intervals_to_index_rejects_unknown_unit():
     with pytest.raises(ValueError, match="intervals_unit"):
         intervals_to_index([(0, 1)], fps=10, nframes=100, unit="s")
@@ -231,6 +255,27 @@ def test_assign_intervals_matches_path_then_name_then_stem():
         "/data/b/video1.mp4": [(0, 1)],
         "/data/video2.avi": [(2, 3)],
     }
+
+
+def test_assign_intervals_matches_dotted_stem():
+    videos = ["/data/mouse.day1.mp4", "/data/mouse.day2.mp4"]
+    with pytest.warns(UserWarning, match="mouse.day2"):
+        assigned = assign_intervals(videos, videos, {"mouse.day1": [(0, 1)]})
+    assert assigned == {"/data/mouse.day1.mp4": [(0, 1)]}
+
+
+def test_assign_intervals_prefers_name_over_stem():
+    # "a.mp4" names the first video and is the stem of the second: the name wins.
+    videos = ["/data/a.mp4", "/data/a.mp4.avi"]
+    assert assign_intervals(videos, videos[:1], {"a.mp4": [(0, 1)]}) == {"/data/a.mp4": [(0, 1)]}
+
+
+def test_assign_intervals_rejects_when_nothing_matches_selection():
+    videos = ["/data/video1.mp4", "/data/video2.mp4"]
+    with pytest.raises(ValueError, match="None of the interval videos"):
+        assign_intervals(videos, videos[1:], {"video1.mp4": [(0, 1)]})
+    with pytest.raises(ValueError, match="None of the interval videos"):
+        assign_intervals(videos, videos, {"typo.mp4": [(0, 1)]})
 
 
 def test_assign_intervals_rejects_ambiguous_names():
