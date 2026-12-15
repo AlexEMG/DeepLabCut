@@ -162,29 +162,17 @@ def evaluate(
         pred_unique = {filename: pred["unique_bodyparts"] for filename, pred in predictions.items()}
         unique_idx = _get_keypoints_to_use(parameters.unique_bpts, comparison_bodyparts)
 
-    # When `comparison_bodyparts` is used, check that the bodyparts used for evaluation
-    # make sense; If only unique bodyparts are being evaluated, set them as bodyparts
-    only_unique_bodyparts = False
-    if kpt_idx is not None and unique_idx is not None:
-        if len(kpt_idx) == 0 and len(unique_idx) == 0:
-            unique_err = ""
-            if len(parameters.unique_bpts) > 0:
-                unique_err = f" and the unique_bodyparts are {parameters.unique_bpts}"
-            raise ValueError(
-                f"No bodyparts left when comparison_bodyparts={comparison_bodyparts}! "
-                f"The project bodyparts are {parameters.bodyparts}{unique_err}! Set "
-                f"comparison_bodyparts to `None` or `'all'` to evaluate on all of them,"
-                f" or select a subset of them to evaluate."
-            )
-        elif len(kpt_idx) == 0 and len(unique_idx) > 0:
-            only_unique_bodyparts = True
-            gt_pose, pred_pose, kpt_idx = gt_unique, pred_unique, unique_idx
-            parameters = PoseDatasetParameters(
-                bodyparts=parameters.unique_bpts,
-                unique_bpts=[],
-                individuals=["animal"],
-            )
-            gt_unique, pred_unique, unique_idx = None, None, None
+    # When `comparison_bodyparts` is used, check that some bodyparts are left to evaluate
+    if kpt_idx is not None and unique_idx is not None and len(kpt_idx) == 0 and len(unique_idx) == 0:
+        unique_err = ""
+        if len(parameters.unique_bpts) > 0:
+            unique_err = f" and the unique_bodyparts are {parameters.unique_bpts}"
+        raise ValueError(
+            f"No bodyparts left when comparison_bodyparts={comparison_bodyparts}! "
+            f"The project bodyparts are {parameters.bodyparts}{unique_err}! Set "
+            f"comparison_bodyparts to `None` or `'all'` to evaluate on all of them,"
+            f" or select a subset of them to evaluate."
+        )
 
     if kpt_idx is not None:
         gt_pose = {img: kpts[:, kpt_idx] for img, kpts in gt_pose.items()}
@@ -209,7 +197,11 @@ def evaluate(
         compute_detection_rmse=False,
     )
 
-    if loader.model_cfg["metadata"]["with_identity"]:
+    if len(bodyparts) == 0:
+        # Only unique bodyparts are compared: compute mAP/mAR on them, as before
+        results.update(metrics.distance_metrics.compute_oks(metrics.prepare_evaluation_data(gt_unique, pred_unique)))
+
+    if loader.model_cfg["metadata"]["with_identity"] and len(bodyparts) > 0:
         pred_id_scores = {filename: pred["identity_scores"] for filename, pred in predictions.items()}
         id_scores = metrics.compute_identity_scores(
             individuals=parameters.individuals,
@@ -221,16 +213,11 @@ def evaluate(
         for name, score in id_scores.items():
             results[f"id_head_{name}"] = score
 
-    # Updating poses to be aligned and padded, keeping only the evaluated bodyparts
+    # Return the predictions for the compared bodyparts and unique bodyparts
     for image, pose in pred_pose.items():
-        if only_unique_bodyparts:
-            # The selected unique bodyparts were evaluated as bodyparts
-            predictions[image]["bodyparts"] = predictions[image]["bodyparts"][:, []]
-            predictions[image]["unique_bodyparts"] = pose
-        else:
-            predictions[image]["bodyparts"] = pose
-            if pred_unique is not None:
-                predictions[image]["unique_bodyparts"] = pred_unique[image]
+        predictions[image]["bodyparts"] = pose
+        if pred_unique is not None:
+            predictions[image]["unique_bodyparts"] = pred_unique[image]
 
     return results, predictions
 

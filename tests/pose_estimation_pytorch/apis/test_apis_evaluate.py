@@ -503,6 +503,30 @@ def test_evaluate_returns_predictions_for_the_compared_bodyparts(
     np.testing.assert_array_equal(predictions[img]["unique_bodyparts"][0, :, 0], expected_unique)
 
 
+@patch("deeplabcut.pose_estimation_pytorch.apis.evaluation.predict", PREDICT)
+def test_evaluate_only_unique_bodyparts_with_identity() -> None:
+    """Identity scores are computed for the bodyparts, so they are skipped when only
+    unique bodyparts are compared (synthetic data)."""
+    img = "img000.png"
+    gt, gt_unique = {img: np.zeros((2, 2, 3))}, {img: np.zeros((1, 2, 3))}
+    gt[img][..., 2] = gt_unique[img][..., 2] = 2
+    pred_unique = np.ones((1, 2, 3))
+    PREDICT.return_value = {
+        img: {
+            "bodyparts": np.zeros((2, 2, 3)),
+            "unique_bodyparts": pred_unique,
+            "identity_scores": np.tile(np.eye(2)[:, None, :], (1, 2, 1)),
+        }
+    }
+    loader = build_mock_loader(gt, 2, ["nose", "ear"], gt_unique, ["top_left", "top_right"])
+    loader.model_cfg["metadata"]["with_identity"] = True
+
+    results, _ = apis.evaluate(Mock(), loader, mode="test", comparison_bodyparts=["top_left"])
+
+    np.testing.assert_almost_equal(results["rmse"], np.sqrt(2))
+    assert not any(name.startswith("id_head_") for name in results)
+
+
 ALL_BODYPARTS = data.PoseDatasetParameters(
     bodyparts=["nose", "left_ear", "right_ear"], unique_bpts=["top_left"], individuals=["a"]
 )

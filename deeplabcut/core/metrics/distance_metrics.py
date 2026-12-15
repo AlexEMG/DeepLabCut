@@ -340,7 +340,9 @@ def compute_rmse(
         results["rmse_pcutoff"] = float(cutoff_error / cutoff_support)
 
     if per_keypoint_results:
-        bodypart_errors = [("rmse_keypoint", pixel_errors)]
+        bodypart_errors = []
+        if pixel_errors is not None:
+            bodypart_errors.append(("rmse_keypoint", pixel_errors))
         if unique_pixel_errors is not None:
             bodypart_errors.append(("rmse_unique_keypoint", unique_pixel_errors))
 
