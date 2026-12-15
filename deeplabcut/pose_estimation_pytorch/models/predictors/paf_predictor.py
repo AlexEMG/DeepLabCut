@@ -153,13 +153,6 @@ class PartAffinityFieldPredictor(BasePredictor):
         peaks = self.find_local_peak_indices_maxpool_nms(
             heatmaps, self.nms_radius, threshold=0.01
         )  # (n_peaks, 4) -> columns: (batch, part, height, width)
-        if ~torch.any(peaks):
-            poses = -torch.ones((batch_size, self.num_animals, self.num_multibodyparts, 5))
-            results = dict(poses=poses)
-            if self.return_preds:
-                results["preds"] = ([dict(coordinates=[[]], costs=[])],)
-
-            return results
 
         locrefs = locrefs.reshape(batch_size, n_channels, 2, height, width)
         locrefs = locrefs * self.locref_stdev  # (batch_size, num_joints, 2, height, width)

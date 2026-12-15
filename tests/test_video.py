@@ -9,6 +9,7 @@
 # Licensed under GNU Lesser General Public License v3.0
 #
 import os
+import subprocess
 
 import pytest
 
@@ -49,6 +50,19 @@ def test_reader_metadata(video_clip):
     assert metadata["fps"] == 30
     assert metadata["width"] == 416
     assert metadata["height"] == 374
+
+
+def test_reader_robust_n_frames_ignores_ffprobe_warnings(video_clip, monkeypatch):
+    # ffprobe prints decoder warnings to stderr and the frame count to stdout.
+    def fake_check_output(command, shell, stderr=None):
+        out = b"125\n"
+        if stderr == subprocess.STDOUT:
+            return b"[h264 @ 0x1] error while decoding MB 4 13, bytestream 238\n" + out
+        return out
+
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    video_clip._n_frames_robust = None
+    assert video_clip.get_n_frames(robust=True) == 125
 
 
 def test_reader_wrong_fps(video_clip):

@@ -393,6 +393,104 @@ def test_evaluate_with_pcutoff_and_unique_bodyparts(
         np.testing.assert_almost_equal(results["rmse_detections_pcutoff"], np.mean(errors_cutoff))
 
 
+class _StopAfterEvaluate(Exception):
+    """Raised by the test to stop `evaluate_snapshot` once evaluation has run."""
+
+
+@patch("deeplabcut.pose_estimation_pytorch.apis.evaluation.get_inference_runners")
+@patch("deeplabcut.pose_estimation_pytorch.apis.evaluation.predict", PREDICT)
+@pytest.mark.parametrize(
+    "pcutoff",
+    [
+        {"nose": 0.9, "left_ear": 0.4, "right_ear": 0.9, "top_left": 0.3},
+        [0.9, 0.4, 0.9, 0.3],
+    ],
+)
+def test_evaluate_snapshot_per_bodypart_pcutoff_with_comparison_bodyparts(
+    mock_get_runners: Mock,
+    pcutoff: dict[str, float] | list[float],
+) -> None:
+    """Per-bodypart cutoffs are applied to the bodyparts selected for evaluation.
+
+    Synthetic data: one image, one individual. Bodypart predictions have score 0.5 and
+    the unique bodypart prediction has score 0.35. With
+    `comparison_bodyparts=["left_ear", "top_left"]`, both selected keypoints pass
+    their cutoffs (0.4 and 0.3), so `rmse_pcutoff` covers both errors.
+    """
+    bodyparts = ["nose", "left_ear", "right_ear"]
+    unique_bodyparts = ["top_left"]
+    errors = {"nose": 5.0, "left_ear": 10.0, "right_ear": 20.0}
+    unique_error = 2.0
+
+    img = "img000.png"
+    gt = {img: np.zeros((1, len(bodyparts), 3))}
+    pred = {img: np.zeros((1, len(bodyparts), 3))}
+    gt[img][..., 2] = 2
+    pred[img][..., 2] = 0.5
+    for i, bpt in enumerate(bodyparts):
+        pred[img][0, i, 0] = errors[bpt]
+    gt_unique = {img: np.zeros((1, 1, 3))}
+    pred_unique = {img: np.zeros((1, 1, 3))}
+    gt_unique[img][..., 2] = 2
+    pred_unique[img][..., 2] = 0.35
+    pred_unique[img][0, 0, 0] = unique_error
+
+    PREDICT.return_value = {img: {"bodyparts": pred[img], "unique_bodyparts": pred_unique[img]}}
+    mock_get_runners.return_value = (Mock(), None)
+    loader = build_mock_loader(gt, 1, bodyparts, gt_unique, unique_bodyparts)
+    loader.model_cfg["model"] = {"heads": {"bodypart": {"type": "HeatmapHead"}}}
+
+    evaluation = apis.evaluation
+    real_evaluate = evaluation.evaluate
+    results = {}
+
+    def _evaluate_then_stop(**kwargs):
+        results.update(real_evaluate(**kwargs)[0])
+        raise _StopAfterEvaluate
+
+    with patch.object(evaluation, "evaluate", side_effect=_evaluate_then_stop):
+        with pytest.raises(_StopAfterEvaluate):
+            evaluation.evaluate_snapshot(
+                cfg={"pcutoff": 0.6},
+                loader=loader,
+                snapshot=Mock(),
+                scorer="scorer",
+                comparison_bodyparts=["left_ear", "top_left"],
+                pcutoff=pcutoff,
+                bboxes_pcutoff=0.6,
+            )
+
+    expected = np.mean([errors["left_ear"], unique_error])
+    np.testing.assert_almost_equal(results["rmse"], expected)
+    np.testing.assert_almost_equal(results["rmse_pcutoff"], expected)
+
+
+ALL_BODYPARTS = data.PoseDatasetParameters(
+    bodyparts=["nose", "left_ear", "right_ear"], unique_bpts=["top_left"], individuals=["a"]
+)
+SELECTED_BODYPARTS = data.PoseDatasetParameters(bodyparts=["left_ear"], unique_bpts=["top_left"], individuals=["a"])
+
+
+@pytest.mark.parametrize(
+    "pcutoff, eval_parameters, expected",
+    [
+        (0.7, SELECTED_BODYPARTS, 0.7),
+        ([0.9, 0.4, 0.8, 0.3], ALL_BODYPARTS, [0.9, 0.4, 0.8, 0.3]),
+        ([0.9, 0.4, 0.8, 0.3], SELECTED_BODYPARTS, [0.4, 0.3]),
+        ({"left_ear": 0.4, "top_left": 0.3, "nose": 0.9}, SELECTED_BODYPARTS, [0.4, 0.3]),
+        ({"left_ear": 0.4}, SELECTED_BODYPARTS, [0.4, 0.6]),  # missing keys default to 0.6
+    ],
+)
+def test_get_evaluation_pcutoff(pcutoff, eval_parameters, expected):
+    assert apis.evaluation._get_evaluation_pcutoff(pcutoff, ALL_BODYPARTS, eval_parameters) == expected
+
+
+@pytest.mark.parametrize("pcutoff", [[0.4, 0.3], [0.9, 0.4, 0.8, 0.3, 0.5]])
+def test_get_evaluation_pcutoff_rejects_list_not_matching_all_bodyparts(pcutoff):
+    with pytest.raises(ValueError):
+        apis.evaluation._get_evaluation_pcutoff(pcutoff, ALL_BODYPARTS, SELECTED_BODYPARTS)
+
+
 def generate_data(
     num_images: int,
     num_individuals: int,
