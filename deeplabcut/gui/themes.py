@@ -31,6 +31,7 @@ class ThemedIcon(str, Enum):
     NEW_PROJECT = "new_project"
     OPEN = "open"
     HELP = "help"
+    BELL = "bell"
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ LIGHT = Theme(
         ThemedIcon.NEW_PROJECT: "new_project.png",
         ThemedIcon.OPEN: "open.png",
         ThemedIcon.HELP: "help.png",
+        ThemedIcon.BELL: "bell_dark.svg",
     },
 )
 
@@ -73,6 +75,7 @@ DARK = Theme(
         ThemedIcon.NEW_PROJECT: "new_project2.png",
         ThemedIcon.OPEN: "open2.png",
         ThemedIcon.HELP: "help2.png",
+        ThemedIcon.BELL: "bell_white.svg",
     },
 )
 

@@ -37,7 +37,7 @@ import deeplabcut
 from deeplabcut import __version__ as DLC_VERSION
 from deeplabcut import auxiliaryfunctions
 from deeplabcut.core.config import ProjectConfig
-from deeplabcut.core.debug import install_debug_recorder
+from deeplabcut.core.debug import DLC_LOGGER_NAME, install_debug_recorder
 from deeplabcut.core.engine import Engine
 from deeplabcut.generate_training_dataset.metadata import get_shuffle_engine
 from deeplabcut.gui import components
@@ -48,7 +48,9 @@ from deeplabcut.gui.dialogs.config_errors import (
     ConfigErrorReport,
     format_config_error,
 )
+from deeplabcut.gui.dialogs.debug_dialog import bug_report_url, show_debug_report_dialog
 from deeplabcut.gui.gui_assets import get_style_qss, icon_from_resource, pixmap_from_resource
+from deeplabcut.gui.log_panel import add_log_panel
 from deeplabcut.gui.tabs import (
     AnalyzeVideos,
     CreateTrainingDataset,
@@ -81,6 +83,14 @@ warnings.filterwarnings(
 
 WINDOW_RESIZE_FACTOR = 0.8
 DEFAULT_MINIMUM_WIDTH, DEFAULT_MINIMUM_HEIGHT = 800, 600
+
+# Help > Generate debug log, and the log panel's "Open in debug report…"
+DEBUG_REPORT_OPTIONS = dict(
+    logger_name=DLC_LOGGER_NAME,
+    include_module_paths=False,
+    include_executable_paths=True,
+    log_limit=1000,
+)
 
 
 def _is_pose_config_validation_error(error: ValidationError) -> bool:
@@ -163,8 +173,20 @@ class MainWindow(QMainWindow):
 
         self.create_actions()
         self.create_menu_bar()
+        self.log_panel, self.log_bell = add_log_panel(self, self._debug_recorder)
+        self.theme_changed.connect(lambda theme: self.log_bell.set_bell(theme.icons[ThemedIcon.BELL]))
         self.apply_theme(DEFAULT_THEME)
         self.load_settings()
+        self.log_panel.report_requested.connect(
+            lambda level: show_debug_report_dialog(
+                parent=self,
+                recorder=self._debug_recorder,
+                levels=[level],
+                issue_url_provider=self._bug_report_url,
+                **DEBUG_REPORT_OPTIONS,
+            )
+        )
+        self.log_panel.issue_report_requested.connect(self.buildDebugLogAction.trigger)
         self._toolbar = None
         self.create_toolbar()
 
@@ -815,10 +837,8 @@ class MainWindow(QMainWindow):
         self.buildDebugLogAction = create_generate_debug_log_action(
             parent=self,
             recorder=self._debug_recorder,
-            logger_name="deeplabcut",
-            include_module_paths=False,
-            include_executable_paths=True,
-            log_limit=1000,
+            issue_url_provider=self._bug_report_url,
+            **DEBUG_REPORT_OPTIONS,
         )
 
     def create_menu_bar(self):
@@ -857,6 +877,7 @@ class MainWindow(QMainWindow):
         self.toolbar.clear()
         self.toolbar.addAction(self.newAction)
         self.toolbar.addAction(self.openAction)
+        self.toolbar.addAction(self.log_bell)
         self.toolbar.addAction(self.helpAction)
 
         size_policy = QSizePolicy()  # QtWidgets.QSizePolicy.Policy.Expanding
@@ -933,6 +954,14 @@ class MainWindow(QMainWindow):
         """Drop the cached project configuration so the next ``self.cfg``
         access performs a fresh read-and-validate from disk."""
         self._cfg = None
+
+    def _bug_report_url(self) -> str:
+        """The bug report form's URL, with this session's engine and, if a project is open, its mode."""
+        try:
+            multi_animal = self.cfg.multianimalproject if self.config_path is not None else None
+        except Exception:  # an invalid config must not stop the user from reporting it
+            multi_animal = None
+        return bug_report_url(engine=self.engine.aliases[0], multi_animal=multi_animal)
 
     def _ask_for_help(self):
         dlg = QMessageBox(self)
@@ -1380,6 +1409,7 @@ class MainWindow(QMainWindow):
         if answer == QtWidgets.QMessageBox.Yes:
             self._closing = True
             self.receiver.terminate()
+            self.log_panel.detach()
 
             if self._update_check_timer.isActive():
                 self._update_check_timer.stop()

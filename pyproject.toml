@@ -196,7 +196,7 @@ knowledge-index = [
 [tool.setuptools]
 include-package-data = false
 [tool.setuptools.package-data]
-"*" = [ "*.yaml", "*.yml", "*.json", "*.qss", "*.png", "*.md", "*.sh" ]
+"*" = [ "*.yaml", "*.yml", "*.json", "*.qss", "*.png", "*.svg", "*.md", "*.sh" ]
 [tool.setuptools.packages.find]
 include = [ "deeplabcut*" ]
 exclude = [ "tests*", "docs*", "examples*" ]

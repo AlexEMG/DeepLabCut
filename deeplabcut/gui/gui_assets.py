@@ -13,7 +13,7 @@ from __future__ import annotations
 from importlib.resources import files
 from pathlib import Path
 
-from qtpy.QtGui import QIcon, QPixmap
+from qtpy.QtGui import QFont, QFontDatabase, QIcon, QPixmap
 
 ASSETS_DIR = files("deeplabcut.gui").joinpath("assets")
 
@@ -51,3 +51,11 @@ def pixmap_from_resource(*parts: str) -> QPixmap:
 
 def icon_from_resource(*parts: str) -> QIcon:
     return QIcon(pixmap_from_resource(*parts))
+
+
+def log_font() -> QFont:
+    """Monospace font for logs and reports: a modern one where installed, else the system's fixed-width one."""
+    font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    font.setFamilies(["Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", font.family()])
+    font.setPointSizeF(font.pointSizeF() - 1)
+    return font

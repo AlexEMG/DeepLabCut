@@ -11,18 +11,21 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import platform
+import re
 import sys
 import threading
 import traceback
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from time import perf_counter_ns
 
 from ._debug_utils import (
@@ -34,6 +37,9 @@ from ._debug_utils import (
 
 _DEBUG_HANDLER_ATTR = "_dlc_debug_recorder"
 LOG_QUEUE_MAXLEN = 1000
+
+# Parent of every DeepLabCut logger
+DLC_LOGGER_NAME = "deeplabcut"
 
 # NOTE @C-Achard 2026-05-13: we may want to centralize env vars in a config/settings module in the future
 DLC_LOG_TIMING = _env_flag("DLC_LOG_TIMING", default=False)
@@ -79,6 +85,22 @@ def log_timing(
             logger.log(level, "%s took %.3f ms", label, dt_ms)
 
 
+class LogLevelGroup(str, Enum):
+    """The level groups logs are kept and shown by: errors (and critical), warnings, and everything below."""
+
+    ERRORS = "Errors"
+    WARNINGS = "Warnings"
+    LOG = "Logs"
+
+    @classmethod
+    def of(cls, levelno: int) -> LogLevelGroup:
+        if levelno >= logging.ERROR:
+            return cls.ERRORS
+        if levelno >= logging.WARNING:
+            return cls.WARNINGS
+        return cls.LOG
+
+
 @dataclass(frozen=True)
 class RecordedLog:
     created: float
@@ -86,13 +108,15 @@ class RecordedLog:
     logger_name: str
     message: str
     exc_text: str | None = None
+    levelno: int = logging.NOTSET
 
 
 class InMemoryDebugRecorder(logging.Handler):
     """Lightweight, fail-open in-memory log recorder.
 
     Safety properties:
-    - bounded memory via deque(maxlen=...)
+    - bounded memory via deque(maxlen=...), one per ``LogLevelGroup``, so a flood of info records (e.g. a long
+      training run) does not push out warnings and errors
     - no file/network I/O
     - swallow-all-errors in emit()
     - does not log from inside itself
@@ -100,8 +124,19 @@ class InMemoryDebugRecorder(logging.Handler):
     """
 
     def __init__(self, *, capacity: int = LOG_QUEUE_MAXLEN, level: int = logging.DEBUG):
+        """
+        Args:
+            capacity: Most records kept per ``LogLevelGroup``.
+            level: Lowest level recorded.
+        """
         super().__init__(level=level)
-        self._records: deque[RecordedLog] = deque(maxlen=max(1, int(capacity)))
+        # (sequence, record): the sequence restores the order across groups
+        self._groups: dict[LogLevelGroup, deque[tuple[int, RecordedLog]]] = {
+            group: deque(maxlen=max(1, int(capacity))) for group in LogLevelGroup
+        }
+        self._sequence = itertools.count()
+        # Records ever recorded per group, kept or not; readers compare it with what they have seen
+        self._totals: dict[LogLevelGroup, int] = dict.fromkeys(LogLevelGroup, 0)
         self._lock = threading.Lock()
         self._dropped = 0
 
@@ -123,10 +158,13 @@ class InMemoryDebugRecorder(logging.Handler):
                 logger_name=str(getattr(record, "name", "")),
                 message=msg,
                 exc_text=exc_text,
+                levelno=int(getattr(record, "levelno", logging.NOTSET)),
             )
 
+            group = LogLevelGroup.of(snap.levelno)
             with self._lock:
-                self._records.append(snap)
+                self._groups[group].append((next(self._sequence), snap))
+                self._totals[group] += 1
 
         except Exception:
             # Fail open: never let diagnostics interfere with runtime behavior.
@@ -138,22 +176,55 @@ class InMemoryDebugRecorder(logging.Handler):
     def clear(self) -> None:
         try:
             with self._lock:
-                self._records.clear()
+                for records in self._groups.values():
+                    records.clear()
                 self._dropped = 0
         except Exception:
             pass
 
-    def snapshot(self) -> list[RecordedLog]:
+    def new_since(self, seen: Mapping[LogLevelGroup, int]) -> dict[LogLevelGroup, tuple[int, list[RecordedLog]]]:
+        """Per group, the records ever recorded, and those kept that came after the first ``seen[group]``.
+
+        For readers that follow the recorder, e.g. a log viewer: pass the totals of the previous call. When more
+        records came than are kept, only the kept ones are returned; the total still counts them all. Totals
+        keep counting through ``clear()``, so a reader's previous totals stay valid.
+
+        Args:
+            seen: Per group, the total the reader has seen; missing groups count as zero.
+        """
+        result = {}
+        with self._lock:
+            for group, records in self._groups.items():
+                total = self._totals[group]
+                new = total - seen.get(group, 0)
+                kept = list(records)[-new:] if new else []
+                result[group] = (total, [record for _, record in kept])
+        return result
+
+    def snapshot(self, *, levels: Collection[LogLevelGroup | str] | None = None) -> list[RecordedLog]:
+        """The records kept, oldest first.
+
+        Args:
+            levels: Level groups to include; ``None`` for all.
+        """
         try:
+            wanted = list(LogLevelGroup) if levels is None else [LogLevelGroup(group) for group in levels]
             with self._lock:
-                return list(self._records)
+                entries = [entry for group in wanted for entry in self._groups[group]]
+            return [record for _, record in sorted(entries, key=lambda entry: entry[0])]
         except Exception:
             return []
 
-    def render_text(self, *, limit: int = 200) -> str:
+    def render_text(self, *, limit: int = 200, levels: Collection[LogLevelGroup | str] | None = None) -> str:
+        """The ``limit`` most recent records as text, oldest first.
+
+        Args:
+            limit: Most records rendered.
+            levels: Level groups to include; ``None`` for all.
+        """
         lines: list[str] = []
         try:
-            records = self.snapshot()[-max(1, int(limit)) :]
+            records = self.snapshot(levels=levels)[-max(1, int(limit)) :]
             if not records:
                 if self._dropped:
                     return f"[debug-recorder] no captured logs, {self._dropped} internal failures"
@@ -204,7 +275,7 @@ class DebugSection:
 
 def install_debug_recorder(
     *,
-    logger_name: str = "deeplabcut",
+    logger_name: str = DLC_LOGGER_NAME,
     capacity: int = LOG_QUEUE_MAXLEN,
     handler_level: int = logging.INFO,
     ensure_logger_level: int | None = None,
@@ -252,7 +323,7 @@ def install_debug_recorder(
     return recorder
 
 
-def get_debug_recorder(*, logger_name: str = "deeplabcut") -> InMemoryDebugRecorder | None:
+def get_debug_recorder(*, logger_name: str = DLC_LOGGER_NAME) -> InMemoryDebugRecorder | None:
     logger = logging.getLogger(logger_name)
     recorder = getattr(logger, _DEBUG_HANDLER_ATTR, None)
     return recorder if isinstance(recorder, InMemoryDebugRecorder) else None
@@ -454,8 +525,16 @@ def collect_executable_summary(
 def format_debug_report(
     *,
     sections: Iterable[DebugSection],
-    logs_text: str,
+    logs_text: str | None = None,
+    log_blocks: Mapping[str, str] | None = None,
 ) -> str:
+    """Render sections, then logs, as Markdown.
+
+    Args:
+        sections: Rendered as a heading each, then one ``- key: value`` line per item.
+        logs_text: Rendered under ``## Recent logs`` when ``log_blocks`` is ``None``.
+        log_blocks: Logs per heading, e.g. ``{"Errors": ..., "Warnings": ...}``, each in its own block, in order.
+    """
     lines: list[str] = []
 
     for section in sections:
@@ -467,12 +546,15 @@ def format_debug_report(
             lines.append("- <no data>")
         lines.append("")
 
-    lines.append("## Recent logs")
-    lines.append("```text")
-    lines.append(logs_text or "<no captured logs>")
-    lines.append("```")
+    blocks = {"Recent logs": logs_text} if log_blocks is None else log_blocks
+    for title, text in blocks.items():
+        lines.append(f"### {title}")
+        lines.append("```text")
+        lines.append(text or "<no captured logs>")
+        lines.append("```")
+        lines.append("")
 
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip("\n")
 
 
 def build_debug_report(
@@ -483,8 +565,24 @@ def build_debug_report(
     include_module_paths: bool = False,
     include_executable_paths: bool = True,
     log_limit: int = 300,
+    levels: Collection[LogLevelGroup | str] | None = None,
 ) -> str:
-    logs_text = recorder.render_text(limit=log_limit) if recorder is not None else "<debug recorder unavailable>"
+    """Build the debug report: environment, then the recorded logs of each level group, home directory masked.
+
+    Args:
+        recorder: Source of the logs; ``None`` renders a placeholder.
+        libraries: Libraries to report; ``None`` for DeepLabCut's defaults.
+        executables: External tools to report; ``None`` for DeepLabCut's defaults.
+        include_module_paths: Whether to report each library's module path.
+        include_executable_paths: Whether to report each tool's path.
+        log_limit: Most recent records per level group.
+        levels: Level groups to include, errors first; ``None`` for all.
+    """
+    groups = [group for group in LogLevelGroup if levels is None or group in {LogLevelGroup(g) for g in levels}]
+    if recorder is None:
+        log_blocks = {group.value: "<debug recorder unavailable>" for group in groups}
+    else:
+        log_blocks = {group.value: recorder.render_text(limit=log_limit, levels=[group]) for group in groups}
 
     sections = collect_debug_sections(
         libraries=libraries,
@@ -493,10 +591,54 @@ def build_debug_report(
         include_executable_paths=include_executable_paths,
     )
 
-    return format_debug_report(
-        sections=sections,
-        logs_text=logs_text,
-    )
+    return redact_user_home(format_debug_report(sections=sections, log_blocks=log_blocks))
+
+
+def redact_user_home(text: str, home: PurePath | None = None) -> str:
+    """Replace the home directory by ``~`` in ``text``, e.g. before it is posted publicly.
+
+    Matches the forms a path takes in messages: native separators, forward slashes, and the doubled backslashes of
+    ``repr()``; on Windows also any case and the 8.3 short form (e.g. ``C:\\Users\\JANEDO~1``), and wherever the
+    home resolves to elsewhere. A match must end the path or be followed by a separator, so ``/home/al`` does not
+    match ``/home/alice``. Paths naming the user outside the home directory are left as they are.
+
+    Args:
+        text: The text to mask.
+        home: The home directory; ``Path.home()`` by default. A pure path applies that platform's rules without
+            touching the file system.
+    """
+    if home is None:
+        home = Path.home()
+    windows = isinstance(home, PureWindowsPath)
+    forms = {str(home), home.as_posix()}
+    if isinstance(home, Path):
+        forms |= _resolved_home_forms(home)
+    if windows:
+        forms |= {form.replace("\\", "\\\\") for form in forms if "\\" in form}
+    flags = re.IGNORECASE if windows else 0
+    # Longest first, so the repr form is replaced before the native form it contains
+    for form in sorted((f for f in forms if f not in ("", "/", ".")), key=len, reverse=True):
+        text = re.sub(re.escape(form) + r"(?=$|[\\/\s'\"`,;:)\]]|\.(?:\s|$))", "~", text, flags=flags)
+    return text
+
+
+def _resolved_home_forms(home: Path) -> set[str]:
+    """The home's other spellings on this machine: its resolved path and, on Windows, its 8.3 short form."""
+    forms: set[str] = set()
+    try:
+        forms.add(str(home.resolve()))
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            buffer = ctypes.create_unicode_buffer(32768)
+            if ctypes.windll.kernel32.GetShortPathNameW(str(home), buffer, len(buffer)):
+                forms.add(buffer.value)
+        except Exception:
+            pass
+    return {form for form in forms if form != str(home)}
 
 
 def collect_runtime_summary() -> dict[str, str]:

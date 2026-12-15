@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 
 import pytest
@@ -11,6 +14,7 @@ from deeplabcut.core.debug import (
     ExecutableSpec,
     InMemoryDebugRecorder,
     LibrarySpec,
+    LogLevelGroup,
     build_debug_report,
     collect_executable_summary,
     collect_version_summary,
@@ -18,6 +22,7 @@ from deeplabcut.core.debug import (
     get_debug_recorder,
     install_debug_recorder,
     log_timing,
+    redact_user_home,
 )
 
 
@@ -311,7 +316,7 @@ def test_build_debug_report_includes_runtime_libraries_tools_and_recent_logs(
     assert "- ffmpeg: ffmpeg 6.1" in report
     assert "- ffmpeg_path: bin/ffmpeg" in report
 
-    assert "## Recent logs" in report
+    assert "## Log" in report
     assert "deeplabcut.tests.debug" in report
     assert "INFO" in report
     assert "hello report" in report
@@ -376,7 +381,7 @@ def test_build_debug_report_default_grouped_sections_and_skips_unavailable_tf(
     assert "- ffmpeg: unavailable" in report
     assert "- ffmpeg_path: not-found" in report
 
-    assert "## Recent logs" in report
+    assert "## Errors" in report and "## Warnings" in report and "## Log" in report
     assert "<debug recorder unavailable>" in report
 
 
@@ -463,7 +468,7 @@ def test_build_debug_report_uses_no_captured_logs_placeholder_for_empty_recorder
     assert "## Runtime" in report
     assert "## Libraries" in report
     assert "- <no data>" in report
-    assert "## Recent logs" in report
+    assert "## Log" in report
     assert "<no captured logs>" in report
 
 
@@ -481,3 +486,147 @@ def test_format_debug_report_renders_empty_section_and_logs_block():
     assert "```text" in text
     assert "line one" in text
     assert "line two" in text
+
+
+def test_recorder_keeps_warnings_and_errors_through_an_info_flood(logger_name: str, clean_logger):
+    """Capacity is per level group, so a long run of info records does not push out warnings."""
+    logger = clean_logger
+    recorder = install_debug_recorder(logger_name=logger_name, capacity=3, handler_level=logging.DEBUG)
+
+    logger.warning("the warning")
+    logger.error("the error")
+    for i in range(10):
+        logger.info("info %d", i)
+
+    messages = [rec.message for rec in recorder.snapshot()]
+    assert messages == ["the warning", "the error", "info 7", "info 8", "info 9"]
+
+
+def test_recorder_filters_by_level_group_in_logged_order(logger_name: str, clean_logger):
+    logger = clean_logger
+    recorder = install_debug_recorder(logger_name=logger_name, capacity=10, handler_level=logging.DEBUG)
+
+    logger.error("e1")
+    logger.info("i1")
+    logger.critical("c1")
+    logger.warning("w1")
+
+    assert [r.message for r in recorder.snapshot(levels=[LogLevelGroup.ERRORS])] == ["e1", "c1"]
+    assert [r.message for r in recorder.snapshot(levels=["Warnings", "Logs"])] == ["i1", "w1"]
+    text = recorder.render_text(levels=[LogLevelGroup.WARNINGS])
+    assert [line.rsplit(" | ", 1)[-1] for line in text.splitlines()] == ["w1"]
+
+
+def test_build_debug_report_shows_only_the_requested_level_groups(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(debug_mod, "collect_debug_sections", lambda **kwargs: [])
+    recorder = InMemoryDebugRecorder(capacity=10, level=logging.DEBUG)
+    for level, msg in [(logging.INFO, "an info"), (logging.WARNING, "a warning"), (logging.ERROR, "an error")]:
+        recorder.handle(logging.LogRecord("deeplabcut.t", level, __file__, 1, msg, None, None))
+
+    report = build_debug_report(recorder=recorder, levels=["Warnings", "Errors"])
+
+    assert report.index("## Errors") < report.index("## Warnings")
+    assert "## Log" not in report
+    assert "an error" in report
+    assert "a warning" in report
+    assert "an info" not in report
+
+
+def test_build_debug_report_masks_the_home_directory(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(debug_mod, "collect_debug_sections", lambda **kwargs: [])
+    recorder = InMemoryDebugRecorder(capacity=10, level=logging.DEBUG)
+    project = Path.home() / "projects" / "reaching"
+    recorder.handle(
+        logging.LogRecord("deeplabcut.t", logging.WARNING, __file__, 1, "Skipping %r", (str(project),), None)
+    )
+
+    report = build_debug_report(recorder=recorder)
+
+    assert str(Path.home()) not in report
+    assert repr(str(project)) not in report
+
+
+WINDOWS_HOME = PureWindowsPath(r"C:\Users\Jane Doe")
+POSIX_HOME = PurePosixPath("/home/jane")
+
+
+@pytest.mark.parametrize(
+    "home, text, expected",
+    [
+        (WINDOWS_HOME, r"C:\Users\Jane Doe\proj\config.yaml", r"~\proj\config.yaml"),
+        (WINDOWS_HOME, "C:/Users/Jane Doe/proj", "~/proj"),
+        (WINDOWS_HOME, r"'C:\\Users\\Jane Doe\\proj'", r"'~\\proj'"),
+        (WINDOWS_HOME, r"c:\users\jane doe\proj", r"~\proj"),
+        (WINDOWS_HOME, r"in C:\Users\Jane Doe.", "in ~."),
+        (WINDOWS_HOME, r"C:\Users\Jane Doe.backup\x", r"C:\Users\Jane Doe.backup\x"),
+        (WINDOWS_HOME, r"C:\Users\Jane Doe", "~"),
+        (WINDOWS_HOME, r"C:\Users\Jane Doette\proj", r"C:\Users\Jane Doette\proj"),
+        (POSIX_HOME, "/home/jane/proj", "~/proj"),
+        (POSIX_HOME, "'/home/jane'", "'~'"),
+        (POSIX_HOME, "/home/janet/proj", "/home/janet/proj"),
+        (POSIX_HOME, "/HOME/JANE/proj", "/HOME/JANE/proj"),
+    ],
+    ids=[
+        "win-native",
+        "win-forward-slashes",
+        "win-repr",
+        "win-case-insensitive",
+        "win-sentence-end",
+        "win-name-with-period",
+        "win-alone",
+        "win-longer-name",
+        "posix-native",
+        "posix-quoted",
+        "posix-longer-name",
+        "posix-case-sensitive",
+    ],
+)
+def test_mask_home_applies_each_platforms_rules(home, text, expected):
+    assert redact_user_home(text, home=home) == expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="8.3 short names exist only on Windows")
+def test_mask_home_covers_the_windows_short_name():
+    short = os.environ.get("TEMP", "")
+    if "~" not in short or not short.lower().startswith(str(Path.home().drive).lower()):
+        pytest.skip("TEMP is not an 8.3 path under the home directory on this machine")
+
+    assert redact_user_home(short).startswith("~")
+
+
+def test_new_since_counts_every_record_and_returns_only_those_kept(logger_name: str, clean_logger):
+    logger = clean_logger
+    recorder = install_debug_recorder(logger_name=logger_name, capacity=3, handler_level=logging.DEBUG)
+    for i in range(5):
+        logger.info("info %d", i)
+    logger.warning("w")
+
+    new = recorder.new_since({})
+    total, records = new[LogLevelGroup.LOG]
+    assert total == 5
+    assert [r.message for r in records] == ["info 2", "info 3", "info 4"]
+    assert new[LogLevelGroup.WARNINGS][0] == 1
+
+    seen = {group: total for group, (total, _) in new.items()}
+    logger.info("info 5")
+    new = recorder.new_since(seen)
+    assert new[LogLevelGroup.LOG] == (6, [recorder.snapshot()[-1]])
+    assert new[LogLevelGroup.WARNINGS] == (1, [])
+
+
+@pytest.mark.parametrize("after", [1, 3, 4], ids=["fewer", "as-many", "more"])
+def test_new_since_returns_every_record_logged_after_clear(logger_name: str, clean_logger, after: int):
+    """A reader's totals from before clear() stay valid, however many records arrive after it."""
+    logger = clean_logger
+    recorder = install_debug_recorder(logger_name=logger_name, capacity=5, handler_level=logging.DEBUG)
+    for i in range(3):
+        logger.info("before %d", i)
+    seen = {group: total for group, (total, _) in recorder.new_since({}).items()}
+
+    recorder.clear()
+    for i in range(after):
+        logger.info("after %d", i)
+
+    total, records = recorder.new_since(seen)[LogLevelGroup.LOG]
+    assert total == 3 + after
+    assert [r.message for r in records] == [f"after {i}" for i in range(after)]

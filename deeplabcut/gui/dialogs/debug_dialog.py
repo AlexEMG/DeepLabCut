@@ -11,13 +11,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
+from urllib.parse import quote, urlencode
 
 from qtpy import QtGui
-from qtpy.QtCore import Qt
-from qtpy.QtGui import QAction, QFontDatabase, QKeySequence, QTextCursor
+from qtpy.QtCore import Qt, QUrl
+from qtpy.QtGui import QAction, QDesktopServices, QKeySequence, QTextCursor
 from qtpy.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -28,13 +30,48 @@ from qtpy.QtWidgets import (
 )
 
 from deeplabcut.core.debug import (
+    DLC_LOGGER_NAME,
     ExecutableSpec,
     InMemoryDebugRecorder,
     LibrarySpec,
+    LogLevelGroup,
     build_debug_report,
     get_debug_recorder,
     install_debug_recorder,
 )
+from deeplabcut.gui.gui_assets import log_font
+
+NEW_ISSUE_URL = "https://github.com/DeepLabCut/DeepLabCut/issues/new"
+FORUM_URL = "https://forum.image.sc/tag/deeplabcut"
+
+# From .github/ISSUE_TEMPLATE/bug_report.yml; tests check they still exist there. GitHub ignores query parameters
+# that no longer match the form, so a change there only stops the prefill.
+BUG_REPORT_TEMPLATE = "bug_report.yml"
+BUG_REPORT_ENGINE_FIELD = "backend-engine"
+BUG_REPORT_ENGINES = ("pytorch", "tensorflow")
+BUG_REPORT_MODE_FIELD = "dlcmode"
+BUG_REPORT_MODES = {False: "single animal", True: "multi animal"}
+BUG_REPORT_LOGS_LABEL = "Relevant log output"
+
+DEBUG_REPORT_HINT = (
+    "Diagnostic report for a GitHub issue. Your home folder is replaced by ~, but other paths are kept: read it "
+    f'before posting. Questions rather than bugs? Ask on the <a href="{FORUM_URL}">forum</a>.'
+)
+
+
+def bug_report_url(*, engine: str | None = None, multi_animal: bool | None = None) -> str:
+    """The URL of a new issue on DeepLabCut's bug report form, with the fields known in advance filled in.
+
+    Args:
+        engine: The engine in use, e.g. ``"pytorch"``; left blank when not one of the form's options.
+        multi_animal: Whether the project is multi-animal; ``None`` when no project is open.
+    """
+    query = {"template": BUG_REPORT_TEMPLATE}
+    if engine in BUG_REPORT_ENGINES:
+        query[BUG_REPORT_ENGINE_FIELD] = engine
+    if multi_animal is not None:
+        query[BUG_REPORT_MODE_FIELD] = BUG_REPORT_MODES[bool(multi_animal)]
+    return f"{NEW_ISSUE_URL}?{urlencode(query, quote_via=quote)}"
 
 
 def make_log_text_provider(
@@ -60,8 +97,8 @@ def make_issue_report_provider(
     include_module_paths: bool = False,
     include_executable_paths: bool = True,
     log_limit: int = 300,
-) -> Callable[[], str]:
-    """Return a callable that builds a full DLC debug report.
+) -> Callable[..., str]:
+    """Return a callable that builds a full DLC debug report, with the logs of the level groups it is given or all.
 
     ``libraries`` and ``executables`` are normalized to tuples so the returned
     provider can be called repeatedly even if the caller passed a generator or
@@ -70,7 +107,7 @@ def make_issue_report_provider(
     libraries_snapshot = None if libraries is None else tuple(libraries)
     executables_snapshot = None if executables is None else tuple(executables)
 
-    def _provider() -> str:
+    def _provider(levels: Collection[str] | None = None) -> str:
         return build_debug_report(
             recorder=recorder,
             libraries=libraries_snapshot,
@@ -78,9 +115,13 @@ def make_issue_report_provider(
             include_module_paths=include_module_paths,
             include_executable_paths=include_executable_paths,
             log_limit=log_limit,
+            levels=levels,
         )
 
     return _provider
+
+
+_UNCHANGED = object()
 
 
 class DebugTextDialog(QDialog):
@@ -92,6 +133,8 @@ class DebugTextDialog(QDialog):
     - display it read-only
     - copy it to clipboard
     - refresh it on demand
+    - offer filters as checkboxes, passing the checked ones to the callable
+    - copy it and open a URL, e.g. a new GitHub issue, when given a URL callable
 
     It intentionally knows nothing about:
     - recorder internals
@@ -103,48 +146,80 @@ class DebugTextDialog(QDialog):
         self,
         *,
         title: str,
-        text_provider: Callable[[], str],
+        text_provider: Callable[..., str],
         parent: QWidget | None = None,
         initial_hint: str = "Read-only diagnostic output",
+        filters: Sequence[str] = (),
+        issue_url_provider: Callable[[], str] | None = None,
     ) -> None:
+        """
+        Args:
+            title: Window title.
+            text_provider: Returns the text; called with the checked filters when there are ``filters``.
+            parent: Owner widget.
+            initial_hint: Line shown above the text.
+            filters: Names shown as checkboxes, all checked at first.
+            issue_url_provider: Returns the URL that "Open a GitHub issue" opens after copying the text; no such
+                button when ``None``.
+        """
         super().__init__(parent=parent)
         self.setWindowTitle(title)
         self.setModal(False)
         self.resize(950, 700)
 
         self._text_provider = text_provider
+        self._issue_url_provider = issue_url_provider
+        self._filters: dict[str, QCheckBox] = {}
 
-        self._build_ui(initial_hint=initial_hint)
+        self._build_ui(initial_hint=initial_hint, filters=filters)
 
     def update_content(
         self,
         *,
         title: str | None = None,
-        text_provider: Callable[[], str] | None = None,
+        text_provider: Callable[..., str] | None = None,
         hint: str | None = None,
+        issue_url_provider: Callable[[], str] | None | object = _UNCHANGED,
     ) -> None:
-        """Update dialog metadata when reusing an existing instance."""
+        """Update dialog metadata when reusing an existing instance.
+
+        Arguments left out keep their value; ``issue_url_provider=None`` hides "Open a GitHub issue".
+        """
         if title is not None:
             self.setWindowTitle(title)
         if text_provider is not None:
             self._text_provider = text_provider
         if hint is not None:
             self._hint_label.setText(hint)
+        if issue_url_provider is not _UNCHANGED:
+            self._issue_url_provider = issue_url_provider
+        self._issue_btn.setVisible(self._issue_url_provider is not None)
 
-    def _build_ui(self, *, initial_hint: str) -> None:
+    def _build_ui(self, *, initial_hint: str, filters: Sequence[str]) -> None:
         layout = QVBoxLayout(self)
 
         self._hint_label = QLabel(initial_hint, self)
-        self._hint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._hint_label.setWordWrap(True)
+        self._hint_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self._hint_label.setOpenExternalLinks(True)
         layout.addWidget(self._hint_label)
+
+        if filters:
+            filter_row = QHBoxLayout()
+            for name in filters:
+                box = QCheckBox(name, self)
+                box.setChecked(True)
+                box.toggled.connect(self.refresh_text)
+                filter_row.addWidget(box)
+                self._filters[name] = box
+            filter_row.addStretch(1)
+            layout.addLayout(filter_row)
 
         self._text_edit = QPlainTextEdit(self)
         self._text_edit.setReadOnly(True)
         self._text_edit.setLineWrapMode(QPlainTextEdit.NoWrap)
 
-        # Use a fixed-width system font for logs / reports
-        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        self._text_edit.setFont(font)
+        self._text_edit.setFont(log_font())
 
         layout.addWidget(self._text_edit, stretch=1)
 
@@ -162,6 +237,14 @@ class DebugTextDialog(QDialog):
         self._copy_btn.clicked.connect(self.copy_to_clipboard)
         button_row.addWidget(self._copy_btn)
 
+        self._issue_btn = QPushButton("Open a GitHub issue", self)
+        self._issue_btn.setToolTip(
+            f"Copy the report, then open DeepLabCut's bug report form to paste it into '{BUG_REPORT_LOGS_LABEL}'"
+        )
+        self._issue_btn.clicked.connect(self.open_issue)
+        self._issue_btn.setVisible(self._issue_url_provider is not None)
+        button_row.addWidget(self._issue_btn)
+
         self._close_btn = QPushButton("Close", self)
         self._close_btn.clicked.connect(self.close)
         button_row.addWidget(self._close_btn)
@@ -174,10 +257,23 @@ class DebugTextDialog(QDialog):
         copy_action.triggered.connect(self.copy_to_clipboard)
         self.addAction(copy_action)
 
+    def checked_filters(self) -> list[str]:
+        """The filters checked, in display order."""
+        return [name for name, box in self._filters.items() if box.isChecked()]
+
+    def set_checked_filters(self, names: Collection[str]) -> None:
+        """Check exactly ``names`` among the filters; refreshes once if visible, else when next shown."""
+        for name, box in self._filters.items():
+            box.blockSignals(True)
+            box.setChecked(name in names)
+            box.blockSignals(False)
+        if self.isVisible():
+            self.refresh_text()
+
     def refresh_text(self) -> None:
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            text = self._text_provider()
+            text = self._text_provider(self.checked_filters()) if self._filters else self._text_provider()
         except Exception as exc:
             text = f"[debug-dialog] failed to build debug text\n\n{exc!r}"
         finally:
@@ -195,6 +291,18 @@ class DebugTextDialog(QDialog):
         except Exception:
             self._status_label.setText("Could not copy to clipboard")
 
+    def open_issue(self) -> None:
+        """Copy the text, then open the issue URL in the browser."""
+        self.copy_to_clipboard()
+        try:
+            url = self._issue_url_provider()
+        except Exception:
+            url = bug_report_url()
+        if QDesktopServices.openUrl(QUrl(url)):
+            self._status_label.setText(f"Report copied: paste it into '{BUG_REPORT_LOGS_LABEL}'")
+        else:
+            self._status_label.setText(f"Report copied; could not open the browser: {url}")
+
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         """Refresh each time the dialog becomes visible."""
         super().showEvent(event)
@@ -205,9 +313,11 @@ def _get_or_create_debug_dialog(
     *,
     parent: QWidget,
     title: str,
-    text_provider: Callable[[], str],
+    text_provider: Callable[..., str],
     text_hint: str,
     attr_name: str = "_dlc_debug_dialog",
+    filters: Sequence[str] = (),
+    issue_url_provider: Callable[[], str] | None = None,
 ) -> DebugTextDialog:
     """
     Reuse a single dialog instance attached to ``parent``.
@@ -221,6 +331,7 @@ def _get_or_create_debug_dialog(
             title=title,
             text_provider=text_provider,
             hint=text_hint,
+            issue_url_provider=issue_url_provider,
         )
         return dlg
 
@@ -229,6 +340,8 @@ def _get_or_create_debug_dialog(
         text_provider=text_provider,
         parent=parent,
         initial_hint=text_hint,
+        filters=filters,
+        issue_url_provider=issue_url_provider,
     )
     setattr(parent, attr_name, dlg)
     return dlg
@@ -238,19 +351,25 @@ def show_debug_report_dialog(
     *,
     parent: QWidget,
     recorder: InMemoryDebugRecorder | None = None,
-    logger_name: str = "deeplabcut",
+    logger_name: str = DLC_LOGGER_NAME,
     libraries: Iterable[LibrarySpec | str] | None = None,
     executables: Iterable[ExecutableSpec | str] | None = None,
     include_module_paths: bool = False,
     include_executable_paths: bool = True,
     log_limit: int = 300,
     dialog_attr_name: str = "_dlc_debug_dialog",
+    levels: Collection[str] | None = None,
+    issue_url_provider: Callable[[], str] | None = bug_report_url,
 ) -> DebugTextDialog:
     """
     Open (or reuse) the full diagnostic report dialog.
 
     If ``recorder`` is not provided, this function tries to reuse an existing
     recorder for the given logger namespace and installs one if missing.
+
+    ``levels`` are the ``LogLevelGroup`` values whose logs are checked when the dialog opens; ``None`` for all.
+    ``issue_url_provider`` gives the URL "Open a GitHub issue" opens, e.g. ``bug_report_url`` with the project's
+    engine and mode; ``None`` hides the button.
     """
     if recorder is None:
         recorder = get_debug_recorder(logger_name=logger_name)
@@ -270,10 +389,12 @@ def show_debug_report_dialog(
         parent=parent,
         title="DeepLabCut debug log",
         text_provider=provider,
-        text_hint=("Diagnostic report for issue reporting. Use Refresh to update, then Copy to clipboard."),
+        text_hint=DEBUG_REPORT_HINT,
         attr_name=dialog_attr_name,
+        filters=[group.value for group in LogLevelGroup],
+        issue_url_provider=issue_url_provider,
     )
-    # dlg.refresh_text() # redundant
+    dlg.set_checked_filters([group.value for group in LogLevelGroup] if levels is None else levels)
     dlg.show()
     dlg.raise_()
     dlg.activateWindow()
@@ -284,7 +405,7 @@ def create_generate_debug_log_action(
     *,
     parent: QWidget,
     recorder: InMemoryDebugRecorder | None = None,
-    logger_name: str = "deeplabcut",
+    logger_name: str = DLC_LOGGER_NAME,
     libraries: Iterable[LibrarySpec | str] | None = None,
     executables: Iterable[ExecutableSpec | str] | None = None,
     include_module_paths: bool = False,
@@ -293,6 +414,7 @@ def create_generate_debug_log_action(
     text: str = "&Generate debug log...",
     status_tip: str = "Generate a diagnostic report for troubleshooting",
     dialog_attr_name: str = "_dlc_debug_dialog",
+    issue_url_provider: Callable[[], str] | None = bug_report_url,
 ) -> QAction:
     """
     Create a QAction that opens the DLC debug report dialog.
@@ -315,6 +437,7 @@ def create_generate_debug_log_action(
             include_executable_paths=include_executable_paths,
             log_limit=log_limit,
             dialog_attr_name=dialog_attr_name,
+            issue_url_provider=issue_url_provider,
         )
 
     action.triggered.connect(_open_dialog)
