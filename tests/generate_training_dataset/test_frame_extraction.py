@@ -296,6 +296,10 @@ def test_assign_intervals_warns_about_unmatched_and_unlisted():
     assert "/data/video2.mp4" in messages
 
 
+def test_crop_frame_indices_includes_start_and_excludes_stop():
+    np.testing.assert_array_equal(frameselectiontools._crop_frame_indices([0, 5, 9, 10, 12], 5, 10), [5, 9])
+
+
 @pytest.mark.parametrize("algo", ["uniform", "kmeans"])
 def test_selectors_stay_inside_index(algo):
     class FakeCap:
