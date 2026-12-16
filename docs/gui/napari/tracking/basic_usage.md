@@ -391,7 +391,7 @@ Needs a CUDA GPU with bf16 support and about 13 GB of GPU memory. Not available 
 
 #### Future features
 
-- New models can be added to the plugin via the registry; feel free to ask if you would like to contribute a model or see a specific model added.
+- New models can be added to the plugin via the registry. Please [open an issue](https://github.com/DeepLabCut/napari-deeplabcut/issues/new/choose) if you would like to see a specific model added. If you would like to contribute a model yourself feel free to [open a pull request](https://github.com/DeepLabCut/napari-deeplabcut/compare).
 - Generic napari saves or exports of tracking result layers are not part of the recommended DeepLabCut workflow. Tracking result layers are intermediate working layers; to preserve results in a DLC project-compatible way, merge them into a standard annotation layer and save that layer.
 - If there is demand, we may add support for saving and loading tracking layers as separate files in the DLC project folder.
 - If you have ideas for specific refinement tools, shortcuts, or other features that would be useful to add to the plugin, please share them with us.
