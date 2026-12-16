@@ -527,6 +527,21 @@ def test_evaluate_only_unique_bodyparts_with_identity() -> None:
     assert not any(name.startswith("id_head_") for name in results)
 
 
+@patch("deeplabcut.pose_estimation_pytorch.apis.evaluation.predict", PREDICT)
+def test_evaluate_no_compared_bodyparts_without_unique_bodyparts() -> None:
+    """A selection matching none of the bodyparts of a project without unique
+    bodyparts gives NaN metrics (synthetic data)."""
+    img = "img000.png"
+    gt = {img: np.zeros((1, 2, 3))}
+    gt[img][..., 2] = 2
+    PREDICT.return_value = {img: {"bodyparts": np.ones((1, 2, 3))}}
+    loader = build_mock_loader(gt, 1, ["nose", "ear"])
+
+    results, _ = apis.evaluate(Mock(), loader, mode="test", comparison_bodyparts=["tail"])
+
+    assert all(np.isnan(results[name]) for name in ("rmse", "mAP", "mAR"))
+
+
 ALL_BODYPARTS = data.PoseDatasetParameters(
     bodyparts=["nose", "left_ear", "right_ear"], unique_bpts=["top_left"], individuals=["a"]
 )

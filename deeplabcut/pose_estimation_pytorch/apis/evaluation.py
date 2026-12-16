@@ -197,7 +197,7 @@ def evaluate(
         compute_detection_rmse=False,
     )
 
-    if len(bodyparts) == 0:
+    if len(bodyparts) == 0 and gt_unique is not None:
         # Only unique bodyparts are compared: compute mAP/mAR on them, as before
         results.update(metrics.distance_metrics.compute_oks(metrics.prepare_evaluation_data(gt_unique, pred_unique)))
 
