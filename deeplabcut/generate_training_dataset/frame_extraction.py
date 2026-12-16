@@ -410,6 +410,27 @@ def extract_frames(
                     print("Video could not be opened. Skipping...")
                     continue
 
+                # Intervals, if given for this video, replace the config's start/stop.
+                # Resolved before the output-folder prompt and cropping, so a video
+                # with no frames inside its intervals is skipped without extra work.
+                ranges = video_intervals.get(video)
+                if ranges is not None:
+                    step = cluster_step if algo == "kmeans" else 1
+                    index = intervals_to_index(ranges, cap.fps, nframes, intervals_unit, step, video)
+                    if index.size == 0:
+                        print(f"No frames of {video} fall inside its intervals. Skipping...")
+                        cap.close()
+                        has_failed.append(True)
+                        continue
+                    print(
+                        f"Selecting from {index.size} frames in {len(ranges)} interval(s): "
+                        + ", ".join(f"[{a}, {b})" for a, b in ranges)
+                        + f" {intervals_unit}"
+                    )
+                    vid_start, vid_stop = index[0] / nframes, (index[-1] + 1) / nframes
+                else:
+                    index, vid_start, vid_stop = None, start, stop
+
                 indexlength = int(np.ceil(np.log10(nframes)))
 
                 fname = Path(video)
@@ -443,25 +464,6 @@ def extract_frames(
                         )
                 else:
                     coords = None
-
-                # Intervals, if given for this video, replace the config's start/stop.
-                ranges = video_intervals.get(video)
-                if ranges is not None:
-                    step = cluster_step if algo == "kmeans" else 1
-                    index = intervals_to_index(ranges, cap.fps, nframes, intervals_unit, step, video)
-                    if index.size == 0:
-                        print(f"No frames of {video} fall inside its intervals. Skipping...")
-                        cap.close()
-                        has_failed.append(True)
-                        continue
-                    print(
-                        f"Selecting from {index.size} frames in {len(ranges)} interval(s): "
-                        + ", ".join(f"[{a}, {b})" for a, b in ranges)
-                        + f" {intervals_unit}"
-                    )
-                    vid_start, vid_stop = index[0] / nframes, (index[-1] + 1) / nframes
-                else:
-                    index, vid_start, vid_stop = None, start, stop
 
                 print(f"Extracting frames based on {algo} ...")
                 if algo == "uniform":
