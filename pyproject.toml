@@ -87,7 +87,8 @@ docs = [
 ]
 fmpose3d = [ "fmpose3d>=0.0.8" ]
 # Use only one of [tf, tf-cu11, tf-cu12, tf-latest]. Do not combine extras.
-# NumPy <2 is declared where TF itself does not. TF 2.15–2.18 cap NumPy themselves.
+# imgaug 0.4 (unmaintained) breaks on NumPy 2, so every TF extra needs NumPy <2.
+# It is declared where TF itself does not cap it (TF 2.15–2.17 do; 2.14.0 and >=2.18 do not).
 tf = [
   "imgaug>=0.4",
   # py<3.12 may resolve tensorflow 2.14.0 (no NumPy upper bound on PyPI).
@@ -119,8 +120,9 @@ tf-cu11 = [
 ]
 tf-cu12 = [
   "imgaug>=0.4",
+  # tensorflow 2.18 allows NumPy 2.0.x (`numpy<2.1.0,>=1.26.0`), which imgaug does not support.
+  "numpy>=1.26,<2",
   "protobuf<7",
-  # No numpy cap needed: tensorflow 2.18 declares `numpy<2.1.0,>=1.26.0`
   "tensorflow==2.18",
   "tensorflow-metal==1.2; platform_system=='Darwin'",
   "tensorpack==0.11",
@@ -131,6 +133,8 @@ tf-cu12 = [
 ]
 tf-latest = [
   "imgaug>=0.4",
+  # Same as [tf-cu12]; no NumPy 1.x wheels for py>=3.13, so this extra needs py<=3.12.
+  "numpy>=1.26,<2",
   "protobuf<7",
   "tensorflow>=2.18",
   "tensorflow-metal>=1.2; platform_system=='Darwin'",
