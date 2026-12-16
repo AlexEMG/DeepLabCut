@@ -143,6 +143,12 @@ def download_weights(modeltype, model_path):
                     f"An archived copy is at https://web.archive.org/web/2025/{url} "
                     "(see https://github.com/DeepLabCut/DeepLabCut/issues/3644). "
                 )
+            elif modeltype.startswith("mobilenet_v2"):
+                # Google has returned 403 since March 2025; the archive's later captures are of that page
+                source = (
+                    f"An archived copy is at https://web.archive.org/web/2024/{url} "
+                    "(see https://github.com/DeepLabCut/DeepLabCut/issues/3644). "
+                )
             raise PretrainedWeightsDownloadError(
                 f"Could not download the ImageNet-pretrained weights for '{modeltype}' from {url} ({err}).\n"
                 f"{source}Place the checkpoint files ('{expected.name}*') in '{expected.parent}' yourself, "
