@@ -12,6 +12,7 @@
 
 import unittest
 import urllib.error
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -57,3 +58,28 @@ def test_download_weights_failure_explains_manual_placement(tmp_path):
     assert "403" in message
     assert str(tmp_path / "efficientnet-b0") in message
     assert excinfo.value.__cause__ is forbidden
+
+
+def test_download_weights_failure_links_efficientnet_archive(tmp_path):
+    (tmp_path / "pretrained_model_urls.yaml").write_text("efficientnet: https://example.invalid/\n")
+    forbidden = urllib.error.HTTPError("https://example.invalid/", 403, "Forbidden", None, None)
+
+    with patch("urllib.request.urlopen", side_effect=forbidden):
+        with pytest.raises(PretrainedWeightsDownloadError) as excinfo:
+            download_weights("efficientnet-b3", tmp_path / "efficientnet-b3")
+
+    assert "https://web.archive.org/web/2025/https://example.invalid/efficientnet-b3.tar.gz" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("modeltype", ["efficientnet-b0", "efficientnet-b6"])
+def test_check_for_weights_warns_efficientnet_end_of_life(tmp_path, modeltype):
+    with patch("deeplabcut.utils.auxfun_models.download_weights"):
+        with pytest.warns(FutureWarning, match="2026-12-01"):
+            check_for_weights(modeltype, tmp_path)
+
+
+def test_check_for_weights_does_not_warn_for_supported_backbones(tmp_path):
+    with patch("deeplabcut.utils.auxfun_models.download_weights"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            check_for_weights("resnet_50", tmp_path)

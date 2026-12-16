@@ -43,6 +43,7 @@ from deeplabcut.pose_estimation_pytorch import (
     is_model_cond_top_down,
     is_model_top_down,
 )
+from deeplabcut.utils.auxfun_models import PretrainedWeightsDownloadError, end_of_life_message
 from deeplabcut.utils.auxiliaryfunctions import (
     get_data_and_metadata_filenames,
     get_training_set_folder,
@@ -249,6 +250,9 @@ class CreateTrainingDataset(DefaultTab):
 
                     # try importing TF so they can't create shuffles for it if they
                     # don't have it installed
+
+                    if not self._confirm_end_of_life_net(net_type):
+                        return
                 elif engine == Engine.PYTORCH:
                     if is_model_top_down(net_type):
                         detector_type = self.detector_choice.currentText()
@@ -304,7 +308,7 @@ class CreateTrainingDataset(DefaultTab):
                         engine=engine,
                         ctd_conditions=ctd_conditions,
                     )
-            except ValueError as err:
+            except (ValueError, PretrainedWeightsDownloadError) as err:
                 msg = _create_message_box(
                     "The training dataset could not be created.",
                     str(err),
@@ -387,6 +391,28 @@ class CreateTrainingDataset(DefaultTab):
             self.root.writer.write("Training dataset creation interrupted.")
             return False
 
+        return True
+
+    def _confirm_end_of_life_net(self, net_type: str) -> bool:
+        """Asks the user to confirm a choice for a backbone that has reached end of life.
+
+        Args:
+            net_type: The TensorFlow network chosen in the GUI.
+
+        Returns:
+            whether to go on creating the training dataset
+        """
+        notice = end_of_life_message(net_type)
+        if notice is None:
+            return True
+
+        conf = _create_confirmation_box(
+            title=f"'{net_type}' has reached end of life. Create the training dataset anyway?",
+            description=notice,
+        )
+        if conf.exec() != QtWidgets.QMessageBox.Yes:
+            self.root.writer.write("Training dataset creation interrupted.")
+            return False
         return True
 
     def _build_ctd_conditions(self, conditions_path: str | Path) -> Path | tuple[int, str]:
