@@ -459,7 +459,7 @@ def extract_frames(
                         + ", ".join(f"[{a}, {b})" for a, b in ranges)
                         + f" {intervals_unit}"
                     )
-                    vid_start, vid_stop = 0, 1
+                    vid_start, vid_stop = index[0] / nframes, (index[-1] + 1) / nframes
                 else:
                     index, vid_start, vid_stop = None, start, stop
 
