@@ -80,11 +80,13 @@ def match_greedy_oks(
     predictions: np.ndarray,
     oks_matrix: np.ndarray,
     oks_threshold: float = 0.0,
+    fallback_to_unmatched: bool = False,
 ) -> list[PotentialMatch]:
     """Greedy matching of ground truth individuals to predicted individuals using OKS.
 
-    This is done in the same way as done in pycocotools. The predictions must be sorted
-    by score before being passed to this function.
+    The predictions must be sorted by score before being passed to this function. With
+    `fallback_to_unmatched=True`, this matches predictions in the same way as done in
+    pycocotools.
 
     Args:
         ground_truth: The ground truth labels for an image, of shape (n_idv, n_bpt, 2)
@@ -92,26 +94,39 @@ def match_greedy_oks(
         oks_matrix: A matrix of shape (n_pred, n_kpts) where entry (i, j) is the OKS
             between prediction i and ground truth j.
         oks_threshold: The min. OKS for a prediction to be matched to a GT pose
+        fallback_to_unmatched: What to do when the GT pose with the highest OKS for a
+            prediction is already matched to a higher-scoring prediction. If True, the
+            prediction is matched to the GT pose with the highest OKS among those that
+            are still unmatched (as long as it is above `oks_threshold`), as done in
+            pycocotools when computing mAP/mAR. If False, the prediction is not matched.
 
     Returns:
         A list containing a PotentialMatch for each predicted pose in the given
         predictions.
     """
     matches = [PotentialMatch.from_pose(pose=pred) for pred in predictions]
-    gt_matched = np.zeros(len(ground_truth), dtype=bool)
+    matched_gt_indices = set()
     for idx, _pred in enumerate(predictions):
-        # GT poses already matched to a higher-scoring prediction are not candidates
-        oks = np.where(gt_matched, np.nan, oks_matrix[idx])
+        oks = oks_matrix[idx]
+        if fallback_to_unmatched:
+            # GT poses already matched to a higher-scoring prediction are not candidates
+            oks = oks.copy()
+            oks[list(matched_gt_indices)] = np.nan
+
         if np.all(np.isnan(oks)):
             continue
 
         ind_best = np.nanargmax(oks)
 
+        # if this gt already matched, continue
+        if ind_best in matched_gt_indices:
+            continue
+
         # Only match the pred to the GT if the OKS value is above a given threshold
         if oks[ind_best] < oks_threshold:
             continue
 
-        gt_matched[ind_best] = True
+        matched_gt_indices.add(ind_best)
         matches[idx].match(gt=ground_truth[ind_best], oks=oks[ind_best])
 
     return matches
@@ -142,21 +157,20 @@ def match_greedy_rmse(
         raise NotImplementedError()
 
     matches = [PotentialMatch.from_pose(pose=pred) for pred in predictions]
-    gt_matched = np.zeros(len(ground_truth), dtype=bool)
+    matched_gt_indices = set()
     for idx, pred in enumerate(predictions):
         bpt_distances = np.linalg.norm(pred[:, :2] - ground_truth[:, :, :2], axis=-1)
         if np.all(np.isnan(bpt_distances)):
             continue
 
         distances = np.nanmean(bpt_distances, axis=-1)
-        # GT poses already matched to a higher-scoring prediction are not candidates
-        distances[gt_matched] = np.nan
-        if np.all(np.isnan(distances)):
-            continue
-
         ind_best = np.nanargmin(distances)
 
-        gt_matched[ind_best] = True
+        # if this gt already matched, continue
+        if ind_best in matched_gt_indices:
+            continue
+
+        matched_gt_indices.add(ind_best)
         matches[idx].match(
             gt=ground_truth[ind_best],
             oks=float("nan"),  # don't compute OKS here
