@@ -93,6 +93,39 @@ def test_tracking_ellipse(real_assemblies, real_tracklets):
     assert all(t.shape[1] == 4 for tracklet in tracklets.values() for t in tracklet.values())
 
 
+def test_skeleton_tracker_update_with_missing_keypoint():
+    pose = np.asarray([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]])
+    tracker = trackingutils.SkeletonTracker(n_bodyparts=len(pose))
+    tracker.state = pose
+    tracker.predict()
+    assert tracker.time_since_update == 1
+
+    pose[1] = np.nan
+    pose_before = pose.copy()
+    tracker.update(pose)
+    assert tracker.time_since_update == 0
+    assert tracker.hits == 1
+    assert tracker.hit_streak == 1
+    np.testing.assert_array_equal(pose, pose_before)  # input must not be modified
+    # The missing keypoint is not observed, so it must not be pulled towards (0, 0)
+    np.testing.assert_allclose(tracker.state.reshape((-1, 2))[1], [10, 0], atol=1e-6)
+
+
+@pytest.mark.parametrize("max_age", [1, 5])
+@pytest.mark.parametrize("missing_keypoint", [False, True])
+def test_sort_skeleton_keeps_identities(max_age, missing_keypoint):
+    template = np.asarray([[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0], [10.0, 5.0]])
+    animals = np.stack([template, template + 500])
+    mot_tracker = trackingutils.SORTSkeleton(len(template), max_age=max_age, min_hits=1)
+    for frame in range(12):
+        poses = animals + 0.5 * frame
+        if missing_keypoint:
+            poses[0, 2] = np.nan
+        trackers = mot_tracker.track(poses)
+        pose_to_tracker = {int(ind): int(tid) for tid, ind in trackers[:, -2:]}
+        assert pose_to_tracker == {0: 0, 1: 1}, f"identities changed at frame {frame}"
+
+
 def test_box_tracker():
     bbox = 0, 0, 100, 100
     tracker1 = trackingutils.BoxTracker(bbox)
