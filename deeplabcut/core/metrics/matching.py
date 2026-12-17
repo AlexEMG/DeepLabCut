@@ -98,23 +98,20 @@ def match_greedy_oks(
         predictions.
     """
     matches = [PotentialMatch.from_pose(pose=pred) for pred in predictions]
-    matched_gt_indices = set()
+    gt_matched = np.zeros(len(ground_truth), dtype=bool)
     for idx, _pred in enumerate(predictions):
-        oks = oks_matrix[idx]
+        # GT poses already matched to a higher-scoring prediction are not candidates
+        oks = np.where(gt_matched, np.nan, oks_matrix[idx])
         if np.all(np.isnan(oks)):
             continue
 
         ind_best = np.nanargmax(oks)
 
-        # if this gt already matched, continue
-        if ind_best in matched_gt_indices:
-            continue
-
         # Only match the pred to the GT if the OKS value is above a given threshold
         if oks[ind_best] < oks_threshold:
             continue
 
-        matched_gt_indices.add(ind_best)
+        gt_matched[ind_best] = True
         matches[idx].match(gt=ground_truth[ind_best], oks=oks[ind_best])
 
     return matches
@@ -145,20 +142,21 @@ def match_greedy_rmse(
         raise NotImplementedError()
 
     matches = [PotentialMatch.from_pose(pose=pred) for pred in predictions]
-    matched_gt_indices = set()
+    gt_matched = np.zeros(len(ground_truth), dtype=bool)
     for idx, pred in enumerate(predictions):
         bpt_distances = np.linalg.norm(pred[:, :2] - ground_truth[:, :, :2], axis=-1)
         if np.all(np.isnan(bpt_distances)):
             continue
 
         distances = np.nanmean(bpt_distances, axis=-1)
-        ind_best = np.nanargmin(distances)
-
-        # if this gt already matched, continue
-        if ind_best in matched_gt_indices:
+        # GT poses already matched to a higher-scoring prediction are not candidates
+        distances[gt_matched] = np.nan
+        if np.all(np.isnan(distances)):
             continue
 
-        matched_gt_indices.add(ind_best)
+        ind_best = np.nanargmin(distances)
+
+        gt_matched[ind_best] = True
         matches[idx].match(
             gt=ground_truth[ind_best],
             oks=float("nan"),  # don't compute OKS here
