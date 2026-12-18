@@ -65,11 +65,11 @@ class BaseTracker:
         self.hits = 0
         self.hit_streak = 0
 
-    def update(self, z):
+    def update(self, z, H=None):
         self.time_since_update = 0
         self.hits += 1
         self.hit_streak += 1
-        self.kf.update(z)
+        self.kf.update(z, H=H)
 
     def predict(self):
         self.kf.predict()
@@ -298,15 +298,15 @@ class SkeletonTracker(BaseTracker):
         self.kf.P[self.kf.dim_z :, self.kf.dim_z :] *= 1000
 
     def update(self, pose):
-        flat = pose.reshape((-1, 1))
+        flat = pose.reshape((-1, 1)).copy()  # don't modify the caller's pose
         empty = np.isnan(flat).squeeze()
+        H = None
         if empty.any():
+            # Ignore missing keypoints by zeroing their rows in the measurement matrix
             H = self.kf.H.copy()
             H[empty] = 0
             flat[empty] = 0
-            self.kf.update(flat, H=H)
-        else:
-            super().update(flat)
+        super().update(flat, H=H)
 
     @BaseTracker.state.setter
     def state(self, pose):
