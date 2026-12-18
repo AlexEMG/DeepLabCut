@@ -129,6 +129,37 @@ result = deeplabcut.video_inference_superanimal(
 df_3d = result[video_path]["df_3d"]
 ```
 
+### Practical example: MouseLite for real-time top-view mouse tracking
+
+[MouseLite](https://github.com/juan-cobos/mouselite) is an RF-DETR model that detects
+mice and predicts the 27 `superanimal_topviewmouse` keypoints in a single pass, so it
+needs no separate detector. It is installed separately, and needs Python >= 3.11 and
+NumPy >= 2 (so not in an environment with DeepLabCut's TensorFlow extras):
+
+```bash
+pip install "mouselite>=0.1.3"
+```
+
+Once installed, `mouselite` appears as a pose model for `superanimal_topviewmouse` in
+the Model Zoo tab of the GUI. From Python:
+
+```python
+import deeplabcut
+
+deeplabcut.video_inference_superanimal(
+    ["demo-video.mp4"],
+    "superanimal_topviewmouse",
+    model_name="mouselite",
+    max_individuals=2,
+)
+```
+
+Results are written like those of the other SuperAnimal models, to
+`<video>_superanimal_topviewmouse_mouselite.h5`. The released weights are downloaded from
+the Hugging Face Hub on first use. Video adaptation is not available; to fine-tune
+MouseLite, use `mouselite train` and pass the resulting checkpoint as
+`customized_pose_checkpoint`.
+
 ### Practical example: Using SuperAnimal model bottom up, considering video/animal size.
 
 In our work we introduced a spatial-pyramid for smartly rescaling images. Imagine if you frames are much larger than what we trained on, it would be hard for the model to find the animal! Here, you can simply guide the model with the `scale_list`:

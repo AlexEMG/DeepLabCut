@@ -31,6 +31,11 @@ from deeplabcut.gui.gui_assets import icon_from_resource, pixmap_from_resource
 from deeplabcut.gui.utils import move_to_separate_thread
 from deeplabcut.gui.widgets import ClickableLabel
 from deeplabcut.pose_estimation_pytorch.apis.utils import TORCHVISION_DETECTORS
+from deeplabcut.pose_estimation_pytorch.modelzoo.mouselite.runner import (
+    MOUSELITE_MODEL_NAME,
+    MOUSELITE_SUPERANIMAL,
+    is_mouselite_available,
+)
 
 
 class RegExpValidator(QRegularExpressionValidator):
@@ -239,6 +244,7 @@ class ModelZoo(DefaultTab):
         self.model_combo.currentTextChanged.connect(self._update_pose_models)
         self.model_combo.currentTextChanged.connect(self._update_detectors)
         self.model_combo.currentTextChanged.connect(self._update_adaptation_detector_visibility)
+        self.net_type_selector.currentTextChanged.connect(self._on_pose_model_changed)
 
     def _add_tf_scales_row(self, layout: QtWidgets.QGridLayout):
         scales_label = QtWidgets.QLabel("Scale list")
@@ -541,6 +547,8 @@ class ModelZoo(DefaultTab):
             kwargs["adapt_iterations"] = self.adapt_iter_spinbox.value()
         else:
             kwargs["detector_name"] = self.detector_type_selector.currentText()
+            if kwargs["model_name"] == MOUSELITE_MODEL_NAME:
+                kwargs["detector_name"] = None  # MouseLite detects the animals itself
             kwargs["video_adapt"] = self.adapt_checkbox.isChecked()
             kwargs["pseudo_threshold"] = self.pose_threshold_spinbox.value()
             kwargs["bbox_threshold"] = self.detector_threshold_spinbox.value()
@@ -569,10 +577,22 @@ class ModelZoo(DefaultTab):
             set_combo_items(combo_box=self.net_type_selector, items=[])
             return
 
-        set_combo_items(
-            combo_box=self.net_type_selector,
-            items=(["dlcrnet"] if self.root.engine == Engine.TF else dlclibrary.get_available_models(super_animal)),
-        )
+        if self.root.engine == Engine.TF:
+            items = ["dlcrnet"]
+        else:
+            items = list(dlclibrary.get_available_models(super_animal))
+            if super_animal == MOUSELITE_SUPERANIMAL and is_mouselite_available():
+                items.append(MOUSELITE_MODEL_NAME)
+        set_combo_items(combo_box=self.net_type_selector, items=items)
+
+    def _on_pose_model_changed(self, model_name: str) -> None:
+        """MouseLite brings its own detector and cannot be video-adapted."""
+        is_mouselite = model_name == MOUSELITE_MODEL_NAME
+        self.detector_type_selector.setEnabled(not is_mouselite)
+        self.detector_batch_size_combo.setEnabled(not is_mouselite)
+        if is_mouselite:
+            self.adapt_checkbox.setChecked(False)
+        self.adapt_checkbox.setEnabled(not is_mouselite)
 
     def _update_detectors(self, super_animal: str) -> None:
         if len(super_animal) == 0:

@@ -68,6 +68,7 @@ def _video_inference_superanimal(
     bboxes_pcutoff: float = 0.9,
     create_labeled_video: bool = True,
     torchvision_detector_name: str | None = None,
+    pose_runner=None,
 ) -> dict:
     """Perform inference on a video using a superanimal model from the model zoo
     specified by `superanimal_name`. During inference, the video is analyzed using the
@@ -102,6 +103,9 @@ def _video_inference_superanimal(
         create_labeled_video (bool):
             Specifies if a labeled video needs to be created, True by default.
         torchvision_detector_name: If using a filtered torchvision detector, the torchvision model name
+        pose_runner: A ready-built runner that finds the animals and predicts their
+            poses itself, such as a ``MouseLiteInferenceRunner``. When given, no
+            detector is used and ``model_snapshot_path`` only names the scorer.
 
     Returns:
         results: Dictionary with the result pd.DataFrame for each video
@@ -111,7 +115,9 @@ def _video_inference_superanimal(
     """
     raise_warning_if_called_directly()
 
-    if superanimal_name == "superanimal_humanbody":
+    if pose_runner is not None:
+        detector_runner = None
+    elif superanimal_name == "superanimal_humanbody":
         if not torchvision_detector_name:
             torchvision_detector_name = "fasterrcnn_mobilenet_v3_large_fpn"
         detector_runner = get_filtered_coco_detector_inference_runner(

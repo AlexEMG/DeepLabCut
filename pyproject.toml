@@ -269,6 +269,7 @@ pythonpath = [ "." ]
 markers = [
   "require_models: mark test as requiring models to run",
   "fmpose3d: tests for fmpose3d integration",
+  "mouselite: tests for MouseLite integration",
   "unittest: fast unit-level tests",
   "functional: functional/integration-style tests",
   "deprecated: tests for deprecated APIs kept for backward-compatibility",

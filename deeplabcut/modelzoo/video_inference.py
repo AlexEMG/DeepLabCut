@@ -22,6 +22,7 @@ from dlclibrary.dlcmodelzoo.modelzoo_download import download_huggingface_model
 from deeplabcut.core.deprecation import renamed_parameter
 from deeplabcut.modelzoo.utils import get_super_animal_scorer
 from deeplabcut.pose_estimation_pytorch.config import PoseConfig
+from deeplabcut.pose_estimation_pytorch.modelzoo.mouselite.runner import MOUSELITE_MODEL_NAME
 from deeplabcut.pose_estimation_pytorch.modelzoo.train_from_coco import adaptation_train
 from deeplabcut.pose_estimation_pytorch.modelzoo.utils import (
     get_snapshot_folder_path,
@@ -96,6 +97,8 @@ def video_inference_superanimal(
         superanimal_name (str): The name of the SuperAnimal dataset for which to load a
             pre-trained model.
         model_name (str): The model architecture to use for inference.
+            ``"mouselite"`` (``superanimal_topviewmouse`` only) needs no detector,
+            does not support ``video_adapt``, and requires the ``mouselite`` package.
         detector_name (str): For top-down models (only available with the PyTorch
             framework), the type of object detector to use for inference.
         scale_list (list): A list of different resolutions for the spatial pyramid. Used
@@ -361,6 +364,28 @@ def video_inference_superanimal(
                 create_labeled_video=create_labeled_video,
                 cropping=cropping,
                 include_3d_in_return=fmpose_return_3d,
+            )
+
+        if model_name == MOUSELITE_MODEL_NAME:
+            from deeplabcut.pose_estimation_pytorch.modelzoo.mouselite.inference import (
+                _video_inference_mouselite,
+            )
+
+            return _video_inference_mouselite(
+                videos,
+                superanimal_name,
+                max_individuals=max_individuals,
+                pcutoff=pcutoff,
+                batch_size=batch_size,
+                cropping=cropping,
+                dest_folder=dest_folder,
+                detector_name=detector_name,
+                video_adapt=video_adapt,
+                customized_pose_checkpoint=customized_pose_checkpoint,
+                plot_bboxes=plot_bboxes,
+                bboxes_pcutoff=bbox_threshold,
+                create_labeled_video=create_labeled_video,
+                device=device,
             )
 
         torchvision_detector_name = None
