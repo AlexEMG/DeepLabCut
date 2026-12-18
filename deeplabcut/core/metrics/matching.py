@@ -80,11 +80,13 @@ def match_greedy_oks(
     predictions: np.ndarray,
     oks_matrix: np.ndarray,
     oks_threshold: float = 0.0,
+    fallback_to_unmatched: bool = False,
 ) -> list[PotentialMatch]:
     """Greedy matching of ground truth individuals to predicted individuals using OKS.
 
-    This is done in the same way as done in pycocotools. The predictions must be sorted
-    by score before being passed to this function.
+    The predictions must be sorted by score before being passed to this function. With
+    `fallback_to_unmatched=True`, this matches predictions in the same way as done in
+    pycocotools.
 
     Args:
         ground_truth: The ground truth labels for an image, of shape (n_idv, n_bpt, 2)
@@ -92,6 +94,11 @@ def match_greedy_oks(
         oks_matrix: A matrix of shape (n_pred, n_kpts) where entry (i, j) is the OKS
             between prediction i and ground truth j.
         oks_threshold: The min. OKS for a prediction to be matched to a GT pose
+        fallback_to_unmatched: What to do when the GT pose with the highest OKS for a
+            prediction is already matched to a higher-scoring prediction. If True, the
+            prediction is matched to the GT pose with the highest OKS among those that
+            are still unmatched (as long as it is above `oks_threshold`), as done in
+            pycocotools when computing mAP/mAR. If False, the prediction is not matched.
 
     Returns:
         A list containing a PotentialMatch for each predicted pose in the given
@@ -101,6 +108,11 @@ def match_greedy_oks(
     matched_gt_indices = set()
     for idx, _pred in enumerate(predictions):
         oks = oks_matrix[idx]
+        if fallback_to_unmatched:
+            # GT poses already matched to a higher-scoring prediction are not candidates
+            oks = oks.copy()
+            oks[list(matched_gt_indices)] = np.nan
+
         if np.all(np.isnan(oks)):
             continue
 

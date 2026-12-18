@@ -91,6 +91,28 @@ def test_rmse_pcutoff(gt: list, pred: list, result: tuple[float, float]):
     assert_almost_equal(rmse_cutoff, expected_rmse_cutoff)
 
 
+def test_rmse_duplicate_prediction_does_not_take_gt_from_better_prediction():
+    """A duplicate prediction must not be matched to an animal that has a better one.
+
+    Multi-animal RMSE matches predictions to GT with a near-zero OKS threshold. The
+    second prediction is a duplicate of the first, which already took animal A. It must
+    stay unmatched rather than take animal B, which the third prediction matches
+    exactly. Synthetic data.
+    """
+    square = np.array([[100.0, 100.0], [200.0, 100.0], [100.0, 200.0], [200.0, 200.0]])
+    gt = np.full((2, 4, 3), 2.0)
+    gt[0, :, :2] = square
+    gt[1, :, :2] = square + [40, 0]
+
+    pred = np.zeros((3, 4, 3))
+    pred[:, :, :2] = [square, square + [5, 0], square + [40, 0]]
+    pred[:, :, 2] = np.array([0.9, 0.8, 0.7])[:, None]
+
+    results = compute_rmse([(gt, pred)], False, pcutoff=0.6)
+    assert_almost_equal(results["rmse"], 0)
+    assert_almost_equal(results["rmse_pcutoff"], 0)
+
+
 @pytest.mark.parametrize(
     "gt, pred, result",
     [

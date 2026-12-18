@@ -142,6 +142,7 @@ def compute_oks(
                 pred,
                 oks_matrix=oks_matrix,
                 oks_threshold=oks_threshold,
+                fallback_to_unmatched=True,
             )
             matches.extend(image_matches)
 

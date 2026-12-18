@@ -176,6 +176,27 @@ def test_map_single_image_random_errors(ground_truth: dict):
     _evaluate(gt, pred)
 
 
+def test_map_prediction_falls_back_to_next_best_unmatched_gt():
+    """A prediction whose best GT is already taken can still match another GT.
+
+    Both predictions are closest to the first GT. The higher-scoring one takes it, so
+    pycocotools matches the second prediction to the second GT (OKS ~0.84), which must
+    count as a true positive at all OKS thresholds up to that value.
+    """
+    square = np.array([[100, 100], [200, 100], [100, 200], [200, 200]])
+    gt_kpts = np.full((2, 4, 3), 2.0)
+    gt_kpts[0, :, :2] = square
+    gt_kpts[1, :, :2] = square + [20, 0]
+
+    pred_kpts = np.zeros((2, 4, 3))
+    pred_kpts[0, :, :2] = square
+    pred_kpts[0, :, 2] = 0.9
+    pred_kpts[1, :, :2] = square + [8, 0]
+    pred_kpts[1, :, 2] = 0.8
+
+    _evaluate({"img": gt_kpts}, {"img": pred_kpts})
+
+
 @pytest.mark.parametrize("num_images", [1, 2, 5, 10])
 @pytest.mark.parametrize("num_joints", [2, 5, 8, 20])
 @pytest.mark.parametrize("max_error", [1, 2, 5, 20, 40])
