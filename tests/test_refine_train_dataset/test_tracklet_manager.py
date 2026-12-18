@@ -103,3 +103,22 @@ def test_load_tracklets_with_flat_rows_of_the_bodyparts(tmp_path, auto_fill):
 
     assert any(np.array_equal(row, [10, 20, 30]) for row in manager.xy[:, :, 0])
     assert any(np.array_equal(row, [11, 21, 31]) for row in manager.xy[:, :, 1])
+
+
+@pytest.mark.parametrize("auto_fill", [True, False])
+def test_load_tracklets_with_unique_bodyparts_first_in_header(tmp_path, auto_fill):
+    """Poses are placed by the header columns of their bodyparts, wherever the unique
+    bodyparts are in the header (synthetic data)."""
+    header = pd.MultiIndex.from_product(
+        [["DLC"], ["led", "nose", "ear"], ["x", "y", "likelihood"]], names=["scorer", "bodyparts", "coords"]
+    )
+    tracklets = {
+        "header": header,
+        0: {f"frame{i}": _animal(10.0) for i in range(3)},
+        "single": {i: np.array([[5.0, 6.0, 0.9]]) for i in range(3)},
+    }
+
+    manager = _load(tmp_path, tracklets, auto_fill)
+
+    for expected in ([10] * 3, [11] * 3, [5] * 3):
+        assert any(np.array_equal(row, expected) for row in manager.xy[:, :, 0])
