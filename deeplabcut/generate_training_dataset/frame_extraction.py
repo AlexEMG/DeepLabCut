@@ -9,8 +9,22 @@
 # Licensed under GNU Lesser General Public License v3.0
 #
 
+from __future__ import annotations
+
 from collections.abc import Collection, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from deeplabcut.generate_training_dataset.frame_intervals import (
+    IntervalUnit,
+    assign_intervals,
+    check_interval_unit,
+    intervals_to_index,
+    load_intervals,
+)
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def _filter_config_videos(
@@ -101,6 +115,8 @@ def extract_frames(
     config3d=None,
     extracted_cam=0,
     videos_list: list[str | Path] | None = None,
+    intervals: str | Path | pd.DataFrame | dict[str | Path, list[tuple[float, float]]] | None = None,
+    intervals_unit: IntervalUnit = "seconds",
 ):
     """Extract frames from videos in a DeepLabCut project.
 
@@ -172,6 +188,27 @@ def extract_frames(
             configuration keys are retained after matching. If ``None``, all
             configured videos applicable to the selected mode are processed.
             Defaults to ``None``.
+        intervals: Restrict ``"automatic"`` extraction to time intervals per
+            video. A CSV path or DataFrame with columns ``video,start,end``,
+            or a dict mapping videos to lists of ``(start, end)`` tuples.
+            Videos are matched by full path, else by a unique file name or
+            stem. Listed videos ignore the config's ``start``/``stop``;
+            unlisted videos use them as before, with a warning. Intervals
+            include ``start`` and exclude ``end``; overlapping intervals are
+            merged and intervals past the video are clipped, with a warning.
+            ``numframes2pick`` applies to each video as a whole, and
+            ``"uniform"`` picks frames at random from the pooled intervals.
+            With ``"kmeans"``, frames from several intervals are read one by
+            one rather than in sequence, which is slow for long intervals:
+            raise ``cluster_step`` to read fewer. Extracted frames keep their
+            index in the original video. Requires ``opencv=True``. Defaults
+            to ``None``.
+        intervals_unit: Unit of ``intervals``: ``"seconds"``,
+            ``"milliseconds"`` or ``"frames"``. Times are converted with the
+            video's nominal frame rate, which can drift for variable frame
+            rate videos or timestamps from another clock; prefer
+            ``"frames"`` when frame-level sync is available. Defaults to
+            ``"seconds"``.
 
     Returns:
         In ``"automatic"`` mode, a list of booleans with one entry for each
@@ -184,8 +221,10 @@ def extract_frames(
 
     Raises:
         ValueError: If ``videos_list`` is provided but none of its paths match
-            the video paths in the project configuration, or if a required
-            video cannot be found while matching cameras.
+            the video paths in the project configuration, if a required
+            video cannot be found while matching cameras, or if
+            ``intervals`` is invalid, ambiguous, or used with
+            ``opencv=False``.
         RuntimeError: If no videos are processed.
         Exception: If automatic extraction settings in ``config.yaml`` are
             invalid, or if ``"match"`` mode cannot load a valid 3D project
@@ -308,6 +347,8 @@ def extract_frames(
 
     configured_videos = list(cfg.get("video_sets_original") or cfg["video_sets"])
     videos = _filter_config_videos(configured_videos, videos_list)
+    if intervals is not None and mode != "automatic":
+        raise ValueError(f"`intervals` only applies to mode='automatic', got mode={mode!r}.")
 
     if mode == "manual":
         from deeplabcut.gui.widgets import launch_napari
@@ -325,6 +366,12 @@ def extract_frames(
             raise Exception("Erroneous start or stop values. Please correct it in the config file.")
         if numframes2pick < 1 and not int(numframes2pick):
             raise Exception("Perhaps consider extracting more, or a natural number of frames.")
+        video_intervals = {}
+        if intervals is not None:
+            if not opencv:
+                raise ValueError("`intervals` requires opencv=True.")
+            check_interval_unit(intervals_unit)
+            video_intervals = assign_intervals(configured_videos, videos, load_intervals(intervals))
 
         if opencv:
             from deeplabcut.utils.auxfun_videos import VideoWriter
@@ -363,6 +410,27 @@ def extract_frames(
                     print("Video could not be opened. Skipping...")
                     continue
 
+                # Intervals, if given for this video, replace the config's start/stop.
+                # Resolved before the output-folder prompt and cropping, so a video
+                # with no frames inside its intervals is skipped without extra work.
+                ranges = video_intervals.get(video)
+                if ranges is not None:
+                    step = cluster_step if algo == "kmeans" else 1
+                    index = intervals_to_index(ranges, cap.fps, nframes, intervals_unit, step, video)
+                    if index.size == 0:
+                        print(f"No frames of {video} fall inside its intervals. Skipping...")
+                        cap.close()
+                        has_failed.append(True)
+                        continue
+                    print(
+                        f"Selecting from {index.size} frames in {len(ranges)} interval(s): "
+                        + ", ".join(f"[{a}, {b})" for a, b in ranges)
+                        + f" {intervals_unit}"
+                    )
+                    vid_start, vid_stop = index[0] / nframes, (index[-1] + 1) / nframes
+                else:
+                    index, vid_start, vid_stop = None, start, stop
+
                 indexlength = int(np.ceil(np.log10(nframes)))
 
                 fname = Path(video)
@@ -400,7 +468,9 @@ def extract_frames(
                 print(f"Extracting frames based on {algo} ...")
                 if algo == "uniform":
                     if opencv:
-                        frames2pick = frameselectiontools.UniformFramescv2(cap, numframes2pick, start, stop)
+                        frames2pick = frameselectiontools.UniformFramescv2(
+                            cap, numframes2pick, vid_start, vid_stop, Index=index
+                        )
                     else:
                         frames2pick = frameselectiontools.UniformFrames(clip, numframes2pick, start, stop)
                 elif algo == "kmeans":
@@ -408,8 +478,9 @@ def extract_frames(
                         frames2pick = frameselectiontools.KmeansbasedFrameselectioncv2(
                             cap,
                             numframes2pick,
-                            start,
-                            stop,
+                            vid_start,
+                            vid_stop,
+                            Index=index,
                             step=cluster_step,
                             resizewidth=cluster_resizewidth,
                             color=cluster_color,

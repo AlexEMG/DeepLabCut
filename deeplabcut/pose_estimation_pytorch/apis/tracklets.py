@@ -25,6 +25,7 @@ import deeplabcut.utils.auxiliaryfunctions as auxiliaryfunctions
 from deeplabcut.core import trackingutils
 from deeplabcut.core.deprecation import renamed_parameter
 from deeplabcut.core.engine import Engine
+from deeplabcut.core.frame_keys import frame_key, frame_key_width
 from deeplabcut.core.inferenceutils import Assembly
 from deeplabcut.pose_estimation_pytorch.apis.utils import (
     get_scorer_name,
@@ -146,7 +147,9 @@ def convert_detections2tracklets(
         data_prefix = video_name + dlc_scorer
         data_filename = output_path / (data_prefix + ".h5")
         print(f"Loading From {data_filename}")
-        data, metadata = auxfun_multianimal.LoadFullMultiAnimalData(str(data_filename))
+        with auxiliaryfunctions.open_full_data(data_filename.with_name(data_prefix + "_full.pickle")) as full_data:
+            header = full_data["metadata"]
+        metadata = auxiliaryfunctions.read_pickle(data_filename.with_name(data_prefix + "_meta.pickle"))
         if track_method == "ellipse":
             method = "el"
         elif track_method == "box":
@@ -174,9 +177,9 @@ def convert_detections2tracklets(
                 assemblies_data=assemblies_data,
                 track_method=track_method,
                 inference_cfg=inference_cfg,
-                joints=data["metadata"]["all_joints_names"],
+                joints=header["all_joints_names"],
                 scorer=metadata["data"]["Scorer"],
-                num_frames=data["metadata"]["nframes"],
+                num_frames=header["nframes"],
                 ignore_bodyparts=ignore_bodyparts,
                 unique_bodyparts=cfg["uniquebodyparts"],
                 identity_only=identity_only,
@@ -204,6 +207,21 @@ def build_tracklets(
     unique_bodyparts: list | None = None,
     identity_only: bool = False,
 ) -> dict:
+    # Assemblies hold the multi-animal bodyparts in the order they appear in `joints`
+    unique = set(unique_bodyparts or [])
+    multi_bpts = [bpt for bpt in joints if bpt not in unique]
+    ignored = set(ignore_bodyparts or [])
+    unknown = ignored.difference(joints)
+    if unknown:
+        warnings.warn(
+            f"`ignore_bodyparts` contains unknown bodyparts, which are skipped: {sorted(unknown)}",
+            stacklevel=2,
+        )
+    keep_inds = [i for i, bpt in enumerate(multi_bpts) if bpt not in ignored]
+    # Only the geometric trackers use `keep_inds`
+    uses_keep_inds = inference_cfg["topktoretain"] != 1 and not identity_only
+    if uses_keep_inds and not keep_inds:
+        raise ValueError("`ignore_bodyparts` excludes every multi-animal bodypart; nothing is left to track.")
 
     if track_method == "box":
         mot_tracker = trackingutils.SORTBox(
@@ -213,7 +231,7 @@ def build_tracklets(
         )
     elif track_method == "skeleton":
         mot_tracker = trackingutils.SORTSkeleton(
-            len(joints),
+            len(keep_inds),
             inference_cfg["max_age"],
             inference_cfg["min_hits"],
             inference_cfg.get("oks_threshold", 0.5),
@@ -253,9 +271,7 @@ def build_tracklets(
             assembly[assembly[..., 2] < pcutoff] = np.nan
             tracklets[0][index] = assembly
     else:
-        multi_bpts = list(set(joints).difference(unique_bodyparts or []))
-        keep = set(multi_bpts).difference(ignore_bodyparts or [])
-        keep_inds = sorted(multi_bpts.index(bpt) for bpt in keep)
+        key_width = frame_key_width(num_frames)
         for index in tqdm(range(num_frames)):
             assemblies = assemblies_data.get(index)
             if assemblies is None or len(assemblies) == 0:
@@ -291,8 +307,7 @@ def build_tracklets(
                     xy = animals[:, keep_inds, :2]
                 trackers = mot_tracker.track(xy)
 
-            strwidth = int(np.ceil(np.log10(num_frames)))
-            imname = "frame" + str(index).zfill(strwidth)
+            imname = frame_key(index, key_width)
             trackingutils.fill_tracklets(tracklets, trackers, animals, imname)
 
     return tracklets

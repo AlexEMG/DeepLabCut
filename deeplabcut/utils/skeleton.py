@@ -36,6 +36,27 @@ from deeplabcut.generate_training_dataset.trainingsetmanipulation import drop_li
 
 logger = logging.getLogger(__name__)
 
+_HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
+
+
+def _unreadable_labels_reason(h5_file: Path) -> str:
+    try:
+        with h5_file.open("rb") as f:
+            head = f.read(len(_HDF5_SIGNATURE))
+    except OSError as e:
+        reason = f"{h5_file.name} cannot be opened ({e.strerror or type(e).__name__})"
+    else:
+        if not head:
+            reason = f"{h5_file.name} is empty"
+        elif head != _HDF5_SIGNATURE:
+            reason = f"{h5_file.name} is not an HDF5 file"
+        else:
+            reason = f"{h5_file.name} is an HDF5 file pandas cannot read as a labels table"
+    csv_file = h5_file.with_suffix(".csv")
+    if csv_file.is_file():
+        reason += f"; {csv_file.name}, saved beside it, may still hold the labels"
+    return reason
+
 
 class SkeletonBuilder:
     ### Usage parameters
@@ -53,23 +74,94 @@ class SkeletonBuilder:
         self._ax = None
         self.df = None
         found = False
-        root = Path(self.cfg["project_path"]) / "labeled-data"
-        for folder in root.iterdir():
-            if folder.is_dir() and not any(folder.name.endswith(s) for s in ("cropped", "labeled")):
-                self.df = pd.read_hdf(folder / f"CollectedData_{self.cfg['scorer']}.h5")
-                self.df = drop_likelihood_columns(self.df)
-                row, col = self.pick_labeled_frame()
-                if "individuals" in self.df.columns.names:
-                    self.df = self.df.xs(col, axis=1, level="individuals")
-                self.xy = self.df.loc[row].values.reshape((-1, 2))
-                missing = np.flatnonzero(np.isnan(self.xy).all(axis=1))
-                if not missing.size:
-                    found = True
-                    break
-        if self.df is None:
-            raise OSError("No labeled data were found.")
+        missing = np.empty(0, dtype=int)
+        n_inspected = 0  # candidate folders looked at
+        n_skipped = 0  # candidate folders that could not be used
 
-        self.bpts = self.df.columns.get_level_values("bodyparts").unique()
+        def skip(folder, reason, error=None):
+            nonlocal n_skipped
+            n_skipped += 1
+            logger.warning(f"Skipping '{folder.name}': {reason}.")
+            if error is not None:
+                # Library messages (e.g. PyTables' HDF5 error stack) go to debug
+                logger.debug(f"Error while reading '{folder}'", exc_info=error)
+
+        label_hint = "label its frames with `deeplabcut.label_frames`"
+        root = Path(self.cfg["project_path"]) / "labeled-data"
+        for folder in sorted(root.iterdir()):
+            if not folder.is_dir() or any(folder.name.endswith(s) for s in ("cropped", "labeled")):
+                continue
+            n_inspected += 1
+            h5_file = folder / f"CollectedData_{self.cfg['scorer']}.h5"
+            if not h5_file.is_file():
+                # Frames may have been extracted but not labeled yet
+                skip(folder, f"{h5_file.name} was not found; {label_hint}")
+                continue
+            # A single problematic folder should not abort the whole search,
+            # nor discard a usable frame already found in an earlier one
+            prev_df = self.df
+            # TODO: [CORE-MIGRATION] @C-Achard 2026-12-01 Migrate annotation and image reading to dlccore I/O
+            try:
+                self.df = drop_likelihood_columns(pd.read_hdf(h5_file))
+            except (ValueError, IndexError, OSError, KeyError, RuntimeError) as e:
+                skip(folder, _unreadable_labels_reason(h5_file), e)
+                self.df = prev_df
+                continue
+            try:
+                picked = self.pick_labeled_frame()
+                if picked is not None:
+                    row, col = picked
+                    df = self.df
+                    if "individuals" in df.columns.names:
+                        df = df.xs(col, axis=1, level="individuals")
+                    bpts = df.columns.get_level_values("bodyparts").unique()
+                    xy = df.loc[row].values.reshape((-1, 2))
+            except (ValueError, IndexError, KeyError) as e:
+                skip(
+                    folder,
+                    f"{h5_file.name} does not have DeepLabCut's labeled-data columns (scorer, bodyparts, coords)",
+                    e,
+                )
+                self.df = prev_df
+                continue
+            if picked is None:
+                skip(folder, f"no frame is labeled in {h5_file.name}; {label_hint}")
+                self.df = prev_df
+                continue
+            # Index entries may use either separator, depending on the
+            # platform the frames were annotated on
+            frame = Path(*[p for c in row for p in str(c).replace("\\", "/").split("/")])
+            try:
+                image = io.imread(Path(self.cfg["project_path"]) / frame)
+            except FileNotFoundError as e:
+                skip(
+                    folder,
+                    f"labeled frame '{frame.as_posix()}' is missing; restore it, or extract and label the frames again",
+                    e,
+                )
+                self.df = prev_df
+                continue
+            except (ValueError, OSError) as e:
+                skip(folder, f"labeled frame '{frame.as_posix()}' is not a readable image", e)
+                self.df = prev_df
+                continue
+            self.df = df
+            self.bpts = bpts
+            self.xy = xy
+            self.image = image
+            missing = np.flatnonzero(np.isnan(self.xy).all(axis=1))
+            if not missing.size:
+                found = True
+                break
+        if self.df is None:
+            raise OSError(
+                f"No labeled data were found. {n_inspected} folder(s) were inspected in "
+                f"'{root}', {n_skipped} of which had to be skipped"
+                f"{'; see above warning.' if n_skipped else '.'}\n"
+                f"At least one folder needs frames labeled by scorer '{self.cfg['scorer']}'; "
+                f"label them with `deeplabcut.label_frames`."
+            )
+
         if not found:
             warnings.warn(
                 f"A fully labeled animal could not be found. "
@@ -77,11 +169,6 @@ class SkeletonBuilder:
                 stacklevel=2,
             )
         self.tree = KDTree(self.xy)
-        # Handle image previously annotated on a different platform
-        if isinstance(row, str):
-            sep = "/" if "/" in row else "\\"
-            row = row.split(sep)
-        self.image = io.imread(Path(self.cfg["project_path"]).joinpath(*row))
         self.inds = set()
         self.segs = set()
         # Draw the skeleton if already existent
@@ -136,8 +223,14 @@ class SkeletonBuilder:
                 count = count.drop(columns="single")
         else:
             count = self.df.count(axis=1).to_frame()
-        mask = count.where(count == count.to_numpy().max())
+        counts = count.to_numpy()
+        if not counts.size or not np.any(counts):
+            # Nothing was labeled in this folder
+            return None
+        mask = count.where(count == counts.max())
         kept = mask.stack().index.to_list()
+        if not kept:
+            return None
         np.random.shuffle(kept)
         picked = kept.pop()
         row = picked[:-1]

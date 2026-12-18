@@ -8,8 +8,8 @@
 #
 # Licensed under GNU Lesser General Public License v3.0
 #
+import logging
 import pickle
-import re
 import shelve
 import warnings
 from collections import defaultdict
@@ -30,12 +30,17 @@ from tqdm import trange
 
 import deeplabcut
 from deeplabcut.core.deprecation import renamed_parameter
+from deeplabcut.core.frame_keys import frame_index, read_frame_key_width
 from deeplabcut.core.trackingutils import (
     TRACK_METHODS,
     calc_iou,
 )
 from deeplabcut.utils import auxfun_multianimal, auxiliaryfunctions
-from deeplabcut.utils.auxfun_videos import VideoWriter, collect_video_paths
+from deeplabcut.utils.auxfun_videos import collect_video_paths
+
+
+class EmptyTrackletsError(ValueError):
+    """Raised when there are no tracklets long enough to stitch."""
 
 
 class Tracklet:
@@ -452,7 +457,11 @@ class TrackletStitcher:
                     self.residuals.append(t)
 
         if not len(self.tracklets):
-            raise OSError("Tracklets are empty.")
+            if self.residuals:
+                reason = f"none are at least {min_length} frames long."
+            else:
+                reason = "there are none to stitch."
+            raise EmptyTrackletsError(f"Tracklets are empty: {reason}")
 
         if prestitch_residuals:
             self._prestitch_residuals(5)  # Hard-coded but found to work very well
@@ -511,10 +520,9 @@ class TrackletStitcher:
         header = dict_of_dict.pop("header", None)
         single = None
         for k, dict_ in dict_of_dict.items():
-            try:
-                inds, data = zip(*[(cls.get_frame_ind(k), v) for k, v in dict_.items()], strict=False)
-            except ValueError:
+            if not dict_:
                 continue
+            inds, data = zip(*[(cls.get_frame_ind(k), v) for k, v in dict_.items()], strict=False)
             inds = np.asarray(inds)
             data = np.asarray(data)
             try:
@@ -534,9 +542,7 @@ class TrackletStitcher:
 
     @staticmethod
     def get_frame_ind(s):
-        if isinstance(s, str):
-            return int(re.findall(r"\d+", s)[0])
-        return s
+        return frame_index(s)
 
     @staticmethod
     def purify_tracklet(tracklet):
@@ -1063,12 +1069,13 @@ def stitch_tracklets(
                 - detector_snapshot_index
 
     Returns:
-        TrackletStitcher: A TrackletStitcher object.
+        list: The videos for which a tracks file was written. Videos skipped because
+            their tracklets file is missing or empty are not included.
     """
     vids = collect_video_paths(videos, extensions=video_extensions)
     if not vids:
         print("No video(s) found. Please check your path!")
-        return
+        return []
 
     cfg = auxiliaryfunctions.read_config(config_path)
     track_method = auxfun_multianimal.get_track_method(cfg, track_method=track_method)
@@ -1103,8 +1110,7 @@ def stitch_tracklets(
 
         dlctrans = inference.DLCTrans(checkpoint=transformer_checkpoint)
 
-    def trans_weight_func(tracklet1, tracklet2, nframe, feature_dict):
-        zfill_width = int(np.ceil(np.log10(nframe)))
+    def trans_weight_func(tracklet1, tracklet2, zfill_width, feature_dict):
         if tracklet1 < tracklet2:
             ind_img1 = tracklet1.inds[-1]
             coord1 = tracklet1.data[-1][:, :2]
@@ -1124,9 +1130,9 @@ def stitch_tracklets(
         return -dist
 
     base_weight_func = weight_func
+    written_videos = []
     for video in vids:
         print("Processing... ", video)
-        nframe = len(VideoWriter(video))
         videofolder = str(Path(video).parents[0])
         dest = destfolder or videofolder
         deeplabcut.utils.auxiliaryfunctions.attempt_to_make_folder(dest)
@@ -1141,6 +1147,7 @@ def stitch_tracklets(
                 feature_dict = shelve.open(feature_dict_path, flag="r")
             except dbm.error as err:
                 raise FileNotFoundError(f"{feature_dict_path} does not exist. Did you run transformer_reID()?") from err
+            zfill_width = read_frame_key_width(feature_dict)
 
         dataname = str(Path(dest) / (vname + DLCscorer + ".h5"))
 
@@ -1161,7 +1168,7 @@ def stitch_tracklets(
             if transformer_checkpoint:
                 stitcher.build_graph(
                     max_gap=max_gap,
-                    weight_func=partial(trans_weight_func, nframe=nframe, feature_dict=feature_dict),
+                    weight_func=partial(trans_weight_func, zfill_width=zfill_width, feature_dict=feature_dict),
                 )
             else:
                 stitcher.build_graph(max_gap=max_gap, weight_func=current_weight_func)
@@ -1181,5 +1188,12 @@ def stitch_tracklets(
                     suffix="",
                     save_as_csv=save_as_csv,
                 )
+            written_videos.append(video)
         except FileNotFoundError as e:
-            print(e, "\nSkipping...")
+            logging.warning(
+                f"{e}\nSkipping {video}: no tracklets file found. Run `convert_detections2tracklets` first."
+            )
+        except EmptyTrackletsError as e:
+            logging.warning(f"Skipping {video}: {e}")
+
+    return written_videos

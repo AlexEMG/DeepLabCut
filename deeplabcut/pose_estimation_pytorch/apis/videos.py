@@ -28,6 +28,7 @@ import deeplabcut.pose_estimation_pytorch.apis.utils as utils
 import deeplabcut.pose_estimation_pytorch.runners.shelving as shelving
 from deeplabcut.core.config import ProjectConfig
 from deeplabcut.core.deprecation import renamed_parameter
+from deeplabcut.core.frame_keys import frame_key, frame_key_width, read_frame_key_width
 from deeplabcut.pose_estimation_pytorch.apis.ctd import get_conditions_provider_for_video
 from deeplabcut.pose_estimation_pytorch.apis.tracklets import (
     convert_detections2tracklets,
@@ -42,7 +43,6 @@ from deeplabcut.pose_estimation_pytorch.runners import (
     TopDownDynamicCropper,
 )
 from deeplabcut.pose_estimation_pytorch.runners.inference import InferenceConfig
-from deeplabcut.pose_estimation_pytorch.runners.shelving import frame_key_width
 from deeplabcut.pose_estimation_pytorch.task import Task
 from deeplabcut.refine_training_dataset.stitch import stitch_tracklets
 from deeplabcut.utils import VideoReader, auxiliaryfunctions
@@ -554,7 +554,8 @@ def analyze_videos(
     # Reading video and init variables
     videos = collect_video_paths(videos, extensions=video_extensions, shuffle=in_random_order)
     h5_files_created = False  # Track if any .h5 files were created
-    skipped_videos = []  # Videos from which no frame could be read
+    # Videos left without a result: unreadable, no detections, or no stitched tracks
+    skipped_videos = []
 
     for video in videos:
         if destfolder is None:
@@ -580,11 +581,18 @@ def analyze_videos(
                 pose_cfg=pose_cfg,
                 filepath=output_pkl,
                 num_frames=video_iterator.get_n_frames(robust=robust_nframes),
+                flag="n" if overwrite else "c",
             )
 
-        if not overwrite and output_pkl.exists():
+        existing_format = auxiliaryfunctions.full_data_format(output_pkl)
+
+        if not overwrite and existing_format is not None:
             print(f"Video {video} already analyzed at {output_pkl}!")
         else:
+            if existing_format is not None and bool(existing_format) != bool(use_shelve):
+                print(f"Replacing the existing full data at {output_pkl}.")
+                auxiliaryfunctions.remove_full_data(output_pkl)
+
             runtime = [time.time()]
             predictions = video_inference(
                 video=video_iterator,
@@ -639,7 +647,7 @@ def analyze_videos(
 
             if multi_animal:
                 assemblies_path = output_path / f"{output_prefix}_assemblies.pickle"
-                _generate_assemblies_file(
+                num_assemblies = _generate_assemblies_file(
                     full_data_path=output_pkl,
                     output_path=assemblies_path,
                     num_bodyparts=len(bodyparts),
@@ -649,31 +657,31 @@ def analyze_videos(
                 # when running CTD tracking, don't auto-track as CTD did the tracking
                 # for us!
                 if ctd_tracking:
-                    full_data = auxiliaryfunctions.read_pickle(output_pkl)
-                    full_data_meta = full_data.pop("metadata")
-
-                    num_frames = full_data_meta["nframes"]
-                    str_width = full_data_meta["key_str_width"]
-
                     ctd_predictions = []
-                    for i in range(num_frames):
-                        frame_data = full_data.get("frame" + str(i).zfill(str_width))
-                        if frame_data is None:
-                            pose = np.full((len(individuals), len(bodyparts), 3), np.nan)
+                    with auxiliaryfunctions.open_full_data(output_pkl) as full_data:
+                        full_data_meta = full_data["metadata"]
+
+                        num_frames = full_data_meta["nframes"]
+                        str_width = read_frame_key_width(full_data)
+
+                        for i in range(num_frames):
+                            frame_data = full_data.get(frame_key(i, str_width))
+                            if frame_data is None:
+                                pose = np.full((len(individuals), len(bodyparts), 3), np.nan)
+                                ctd_predictions.append(dict(bodyparts=pose))
+                                continue
+
+                            # there can't be unique bodyparts for CTD models
+                            #   -> so coords has shape (num_bodyparts, num_idv, _)
+                            coords = np.stack(frame_data["coordinates"][0], axis=0)
+                            scores = np.stack(frame_data["confidence"], axis=0)
+                            pose = np.concatenate([coords, scores], axis=-1)
+
+                            # transpose to (num_idv, num_bodyparts, _)
+                            pose = pose.transpose((1, 0, 2))
+
+                            # add poses to the predictions
                             ctd_predictions.append(dict(bodyparts=pose))
-                            continue
-
-                        # there can't be unique bodyparts for CTD models
-                        #   -> so coords has shape (num_bodyparts, num_idv, _)
-                        coords = np.stack(frame_data["coordinates"][0], axis=0)
-                        scores = np.stack(frame_data["confidence"], axis=0)
-                        pose = np.concatenate([coords, scores], axis=-1)
-
-                        # transpose to (num_idv, num_bodyparts, _)
-                        pose = pose.transpose((1, 0, 2))
-
-                        # add poses to the predictions
-                        ctd_predictions.append(dict(bodyparts=pose))
 
                     create_df_from_prediction(
                         predictions=ctd_predictions,
@@ -687,32 +695,52 @@ def analyze_videos(
                     h5_files_created = True  # .h5 file was created for CTD tracking
 
                 elif auto_track:
-                    convert_detections2tracklets(
-                        config=config,
-                        videos=str(video),
-                        video_extensions=video_extensions,
-                        shuffle=shuffle,
-                        trainingsetindex=trainingsetindex,
-                        overwrite=overwrite,
-                        identity_only=identity_only,
-                        destfolder=str(output_path),
-                        snapshot_index=snapshot_index,
-                        detector_snapshot_index=detector_snapshot_index,
-                    )
-                    stitch_tracklets(
-                        config,
-                        [str(video)],
-                        video_extensions,
-                        shuffle,
-                        trainingsetindex,
-                        n_tracks=n_tracks,
-                        animal_names=animal_names,
-                        destfolder=str(output_path),
-                        save_as_csv=save_as_csv,
-                        snapshot_index=snapshot_index,
-                        detector_snapshot_index=detector_snapshot_index,
-                    )
-                    h5_files_created = True  # .h5 file was created by stitch_tracklets
+                    # Stitching needs at least one detected assembly to work with.
+                    # Frames without detections only hold rows padded with -1,
+                    # which are not counted, so a video in which no animal was
+                    # ever detected yields 0.
+                    if num_assemblies == 0:
+                        skipped_videos.append(video)
+                        logging.warning(
+                            f"No animals were detected in {video}, so there is "
+                            "nothing to track: skipping tracklet stitching. The pose "
+                            f"predictions are still available in {output_pkl}."
+                        )
+                    else:
+                        convert_detections2tracklets(
+                            config=config,
+                            videos=str(video),
+                            video_extensions=video_extensions,
+                            shuffle=shuffle,
+                            trainingsetindex=trainingsetindex,
+                            overwrite=overwrite,
+                            identity_only=identity_only,
+                            destfolder=str(output_path),
+                            snapshot_index=snapshot_index,
+                            detector_snapshot_index=detector_snapshot_index,
+                        )
+                        written_videos = stitch_tracklets(
+                            config,
+                            [str(video)],
+                            video_extensions,
+                            shuffle,
+                            trainingsetindex,
+                            n_tracks=n_tracks,
+                            animal_names=animal_names,
+                            destfolder=str(output_path),
+                            save_as_csv=save_as_csv,
+                            snapshot_index=snapshot_index,
+                            detector_snapshot_index=detector_snapshot_index,
+                        )
+                        if written_videos:
+                            h5_files_created = True
+                        else:
+                            skipped_videos.append(video)
+                            logging.warning(
+                                f"Tracklet stitching produced no tracks for {video}, so no "
+                                "tracking file was written; see the warning above. "
+                                f"The pose predictions are still available in {output_pkl}."
+                            )
 
     if h5_files_created:
         print(
@@ -722,7 +750,7 @@ def analyze_videos(
             "training set. You can use the function 'extract_outlier_frames' to extract a "
             "few representative outlier frames.\n"
         )
-    else:
+    elif not skipped_videos:
         print(
             "No .h5 files were created during video analysis. Please check your code and "
             "ensure that the video inference and output generation are correct.\n"
@@ -730,10 +758,14 @@ def analyze_videos(
 
     if skipped_videos:
         logging.warning(
-            f"{len(skipped_videos)} of {len(videos)} video(s) could not be read; no results were written: "
-            f"{', '.join(str(v) for v in skipped_videos)}. Re-encoding these videos may "
-            "help (https://deeplabcut.github.io/DeepLabCut/docs/recipes/io.html"
-            "#tips-on-video-re-encoding-and-preprocessing)."
+            f"{len(skipped_videos)} of {len(videos)} video(s) could not be fully processed: "
+            f"{', '.join(str(v) for v in skipped_videos)}. See the warning for each video "
+            "above. Possible reasons: no frames could be read (re-encoding may help, see "
+            "https://deeplabcut.github.io/DeepLabCut/docs/recipes/io.html"
+            "#tips-on-video-re-encoding-and-preprocessing), no animal was detected, or "
+            "tracklet stitching produced no tracks (e.g. all tracklets are shorter than "
+            "``min_length``). Pose predictions, if any, are still available in the "
+            "``_full.pickle`` files."
         )
 
     return dlc_scorer
@@ -801,65 +833,64 @@ def _generate_assemblies_file(
     output_path: Path,
     num_bodyparts: int,
     num_unique_bodyparts: int,
-) -> None:
-    """Generates the assemblies file from predictions."""
-    if full_data_path.exists():
-        with full_data_path.open("rb") as f:
-            data = pickle.load(f)
+) -> int:
+    """Generates the assemblies file from predictions.
 
-    else:
-        data = shelving.ShelfReader(full_data_path)
-        data.open()
-
-    num_frames = data["metadata"]["nframes"]
-    str_width = data["metadata"].get("key_str_width")
-    if str_width is None:
-        keys = [k for k in data.keys() if k != "metadata"]
-        str_width = len(keys[0]) - len("frame")
-
+    Returns:
+        The total number of detected assemblies across all frames. Rows padded with
+        -1 for frames without detections are not counted (for identity models they
+        are still written to the file), so this is 0 when no animal was detected
+        anywhere in the video.
+    """
     assemblies = dict(single=dict())
-    for frame_index in range(num_frames):
-        frame_key = "frame" + str(frame_index).zfill(str_width)
-        predictions = data[frame_key]
+    num_assemblies = 0
+    with auxiliaryfunctions.open_full_data(full_data_path) as data:
+        num_frames = data["metadata"]["nframes"]
+        str_width = read_frame_key_width(data)
 
-        keypoint_preds = predictions["coordinates"][0]
-        keypoint_scores = predictions["confidence"]
+        for frame_index in range(num_frames):
+            predictions = data[frame_key(frame_index, str_width)]
 
-        bpts = np.stack(keypoint_preds[:num_bodyparts])
-        scores = np.stack(keypoint_scores[:num_bodyparts])
-        preds = np.concatenate([bpts, scores], axis=-1)
+            keypoint_preds = predictions["coordinates"][0]
+            keypoint_scores = predictions["confidence"]
 
-        keypoint_id_scores = predictions.get("identity")
-        if keypoint_id_scores is not None:
-            keypoint_id_scores = np.stack(keypoint_id_scores[:num_bodyparts])
-            keypoint_pred_ids = np.argmax(keypoint_id_scores, axis=2)
-            keypoint_pred_ids = np.expand_dims(keypoint_pred_ids, axis=-1)
-        else:
-            num_bpts, num_preds = preds.shape[:2]
-            keypoint_pred_ids = -np.ones((num_bpts, num_preds, 1))
+            bpts = np.stack(keypoint_preds[:num_bodyparts])
+            scores = np.stack(keypoint_scores[:num_bodyparts])
+            preds = np.concatenate([bpts, scores], axis=-1)
 
-        # reshape to (num_preds, num_bpts, 4)
-        preds = np.concatenate([preds, keypoint_pred_ids], axis=-1)
-        preds = preds.transpose((1, 0, 2))
+            keypoint_id_scores = predictions.get("identity")
+            if keypoint_id_scores is not None:
+                keypoint_id_scores = np.stack(keypoint_id_scores[:num_bodyparts])
+                keypoint_pred_ids = np.argmax(keypoint_id_scores, axis=2)
+                keypoint_pred_ids = np.expand_dims(keypoint_pred_ids, axis=-1)
+            else:
+                num_bpts, num_preds = preds.shape[:2]
+                keypoint_pred_ids = -np.ones((num_bpts, num_preds, 1))
 
-        # remove all-missing predictions
-        mask = ~np.all(preds < 0, axis=(1, 2))
-        preds = preds[mask]
+            # reshape to (num_preds, num_bpts, 4)
+            preds = np.concatenate([preds, keypoint_pred_ids], axis=-1)
+            preds = preds.transpose((1, 0, 2))
 
-        assemblies[frame_index] = preds
+            # remove all-missing predictions
+            mask = ~np.all(preds < 0, axis=(1, 2))
+            preds = preds[mask]
 
-        if num_unique_bodyparts > 0:
-            unique_bpts = np.stack(keypoint_preds[num_bodyparts:])
-            unique_scores = np.stack(keypoint_scores[num_bodyparts:])
-            unique_preds = np.concatenate([unique_bpts, unique_scores], axis=-1)
-            unique_preds = unique_preds.transpose((1, 0, 2))
-            assemblies["single"][frame_index] = unique_preds[0]  # single prediction
+            # Padded rows of identity models survive the mask (all -1 becomes 0 through argmax).
+            # So count detections from (x, y, score) only.
+            num_assemblies += int(np.sum(~np.all(preds[..., :3] < 0, axis=(1, 2))))
+            assemblies[frame_index] = preds
+
+            if num_unique_bodyparts > 0:
+                unique_bpts = np.stack(keypoint_preds[num_bodyparts:])
+                unique_scores = np.stack(keypoint_scores[num_bodyparts:])
+                unique_preds = np.concatenate([unique_bpts, unique_scores], axis=-1)
+                unique_preds = unique_preds.transpose((1, 0, 2))
+                assemblies["single"][frame_index] = unique_preds[0]  # single prediction
 
     with Path(output_path).open("wb") as file:
         pickle.dump(assemblies, file, pickle.HIGHEST_PROTOCOL)
 
-    if isinstance(data, shelving.ShelfReader):
-        data.close()
+    return num_assemblies
 
 
 def _validate_destfolder(destfolder: str | None) -> None:
@@ -938,7 +969,7 @@ def _generate_output_data(
     }
 
     for frame_num, frame_predictions in enumerate(predictions):
-        key = "frame" + str(frame_num).zfill(str_width)
+        key = frame_key(frame_num, str_width)
         # shape (num_assemblies, num_bpts, 3)
         bodyparts = frame_predictions["bodyparts"]
         # shape (num_bpts, num_assemblies, 3)

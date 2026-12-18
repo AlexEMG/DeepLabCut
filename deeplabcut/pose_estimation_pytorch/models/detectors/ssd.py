@@ -10,6 +10,7 @@
 #
 from __future__ import annotations
 
+import torch
 import torchvision.models.detection as detection
 
 from deeplabcut.pose_estimation_pytorch.models.detectors.base import DETECTORS
@@ -46,7 +47,9 @@ class SSDLite(TorchvisionDetectorAdaptor):
 
         if pretrained and not pretrained_from_imagenet:
             weights = detection.SSDLite320_MobileNet_V3_Large_Weights.verify("COCO_V1")
-            state_dict = weights.get_state_dict(progress=False, check_hash=True)
+            # Equivalent to weights.get_state_dict(progress=False, check_hash=True), which
+            # needs torchvision>=0.16 (0.15, paired with torch 2.0, only takes `progress`).
+            state_dict = torch.hub.load_state_dict_from_url(weights.url, progress=False, check_hash=True)
             for k, v in state_dict.items():
                 key_parts = k.split(".")
                 if (

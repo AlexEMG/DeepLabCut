@@ -1,9 +1,11 @@
 ---
 deeplabcut:
-  last_metadata_updated: '2026-05-22'
+  last_metadata_updated: '2026-11-26'
   last_verified: '2026-05-22'
   verified_for: 3.0.0rc14
   ignore: false
+  visibility: orphaned
+  last_content_updated: '2026-06-29'
 ---
 
 (file:recipe-importing-data)=

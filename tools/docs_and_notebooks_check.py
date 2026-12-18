@@ -13,8 +13,9 @@ Goals
 Terminology
 -----------
 last_content_updated
-    Computed from git history, excluding metadata-only commits.
-    (Metadata commits must include META_COMMIT_MARKER in the commit message.)
+    Computed from git history: date of the last commit that changed the Markdown body
+    or the notebook cell sources. Frontmatter, notebook metadata, outputs,
+    normalization and formatting that renders the same are ignored.
 
 last_verified
     Human-controlled date indicating the file was verified to work/be accurate.
@@ -49,6 +50,12 @@ Update verification fields for selected targets (write mode):
 Normalize notebooks deterministically (explicit churn; write mode):
     python tools/docs_and_notebooks_check.py normalize --write --targets docs/notebook.ipynb
 
+TOC coverage (read-only; exits non-zero on unlisted pages):
+    python tools/docs_and_notebooks_check.py toc
+
+    Every docs/**/*.md must be listed in _toc.yml or set deeplabcut.visibility
+    to unlisted, archived or orphaned.
+
 
 Configuration
 -------------
@@ -67,8 +74,9 @@ Notes for CI
   - pydantic>=2,<3
   - PyYAML
   - nbformat>=5
+  - markdown-it-py>=3,<4 (content dates only; not needed by `toc`)
   to be installed in the environment.
-  Recommended : install in CI job directly (pip install pydantic pyyaml nbformat)
+  Recommended : install in CI job directly (pip install pydantic pyyaml nbformat markdown-it-py)
   rather than adding to requirements, since these are only needed for this tool.
 """
 
@@ -76,6 +84,7 @@ Notes for CI
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import json
 import os
@@ -84,6 +93,7 @@ import shlex
 import subprocess
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -91,6 +101,13 @@ import nbformat
 import yaml
 from nbformat.validator import NotebookValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+try:
+    from tools.docs_and_notebooks_audit import Visibility
+    from tools.knowledge_indexing.toc import TOC_FILE, read_toc
+except ImportError:  # pragma: no cover
+    from docs_and_notebooks_audit import Visibility
+    from knowledge_indexing.toc import TOC_FILE, read_toc
 
 REPORT_SCHEMA_VERSION: Literal[1, 2] = 2
 GLOB_CHARS = set("*?[")
@@ -103,10 +120,8 @@ DEFAULT_CFG = SCRIPT_DIR / "docs_and_notebooks_report_config.yml"
 # -----------------------------
 # Metadata commit marker / guidance
 # -----------------------------
-# IMPORTANT:
-#   Metadata-only updates and notebook normalization rewrite files and will change
-#   "git last touched" timestamps. To preserve meaningful "content age", all such
-#   commits must include this marker in the commit message.
+# Suggested message for metadata-only commits. Content dates are computed from
+# the diff (see `git_last_content_updated`), so the marker is a convention only.
 META_COMMIT_MARKER = "chore(metadata)"
 SUGGESTED_TAGGED_COMMIT = f"{META_COMMIT_MARKER}: update docs/notebooks metadata"
 
@@ -476,19 +491,124 @@ def git_last_touched(repo_root: Path, rel_path: str) -> date | None:
     return _git_log_date(repo_root, rel_path)
 
 
-def git_last_content_updated(repo_root: Path, rel_path: str) -> tuple[date | None, bool]:
-    d = _git_log_date(
-        repo_root,
-        rel_path,
-        extra_args=[
-            "--fixed-strings",
-            "--invert-grep",
-            "--grep",
-            META_COMMIT_MARKER,
-        ],
+def _read_git_blobs(repo_root: Path, shas: set[str]) -> dict[str, str]:
+    """Read blobs with one `git cat-file --batch` call; missing and all-zero ids are left out."""
+    wanted = sorted(sha for sha in shas if sha.strip("0"))
+    if not wanted:
+        return {}
+    p = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=str(repo_root),
+        input=("\n".join(wanted) + "\n").encode(),
+        capture_output=True,
     )
-    if d is not None:
-        return d, False
+    if p.returncode != 0:
+        return {}
+
+    blobs: dict[str, str] = {}
+    data, pos = p.stdout, 0
+    for sha in wanted:
+        end = data.index(b"\n", pos)
+        header = data[pos:end].split()
+        pos = end + 1
+        if len(header) != 3:  # "<sha> missing"
+            continue
+        size = int(header[2])
+        blobs[sha] = data[pos : pos + size].decode("utf-8", errors="replace")
+        pos += size + 1
+    return blobs
+
+
+@lru_cache(maxsize=1)
+def _markdown_parser() -> Any:
+    # Imported lazily: only content dates need it, not e.g. the `toc` subcommand.
+    from markdown_it import MarkdownIt
+
+    return MarkdownIt("commonmark").enable("table")
+
+
+def _code_key(source: str) -> str:
+    """Code text without trailing whitespace or surrounding blank lines."""
+    return "\n".join(line.rstrip() for line in source.splitlines()).strip("\n")
+
+
+def _markdown_key(text: str) -> str:
+    """Rendered HTML with whitespace collapsed, so formatting that renders the same
+    (wrapping, escapes, bullet characters, list numbering, indented vs fenced code) is ignored."""
+    return re.sub(r"\s+", " ", _markdown_parser().render(text)).strip()
+
+
+def _python_key(source: str) -> str:
+    """Python syntax tree, ignoring formatting and comments; raw code if it does not parse."""
+    # IPython magics and shell escapes are kept as string literals so changes to them still count.
+    lines = [
+        f"{line[: len(line) - len(line.lstrip())]}{line.strip()!r}" if line.lstrip().startswith(("%", "!")) else line
+        for line in source.splitlines()
+    ]
+    try:
+        return ast.dump(ast.parse("\n".join(lines)))
+    except (SyntaxError, ValueError):
+        return _code_key(source)
+
+
+def _content_key(text: str, rel_path: str) -> str:
+    """Return what counts as a file's content: the Markdown body as rendered HTML, or notebook
+    cell types and sources (Markdown cells rendered the same way, code cells by syntax tree)."""
+    text = text.replace("\r\n", "\n")
+    if rel_path.endswith(".ipynb"):
+        try:
+            key = []
+            for cell in json.loads(text).get("cells", []):
+                source = cell.get("source", "")
+                source = "".join(source) if isinstance(source, list) else source
+                cell_type = cell.get("cell_type")
+                if cell_type == "markdown":
+                    key.append((cell_type, _markdown_key(source)))
+                elif cell_type == "code":
+                    key.append((cell_type, _python_key(source)))
+                else:
+                    key.append((cell_type, _code_key(source)))
+            return json.dumps(key)
+        except (ValueError, AttributeError, TypeError):
+            return text
+    if rel_path.endswith(".md"):
+        try:
+            _fm, body, _err = read_md_frontmatter(text)
+        except yaml.YAMLError:
+            body = text
+        return _markdown_key(body)
+    return text
+
+
+def git_last_content_updated(repo_root: Path, rel_path: str) -> tuple[date | None, bool]:
+    """Date of the last commit that changed the file's content, per `_content_key`.
+
+    Commits are judged by their diff, not their message, so squash merges and
+    metadata-only commits are classified correctly whatever they are called.
+    Falls back to `git_last_touched` (second item True) if no such commit is found.
+    """
+    code, out, _err = _run_git(
+        ["log", "--date=short", "--format=@%cd", "--raw", "--no-abbrev", "--no-renames", "--", rel_path],
+        cwd=repo_root,
+    )
+    changes: list[tuple[str, str, str]] = []  # (commit date, old blob, new blob), newest first
+    if code == 0:
+        commit_date = None
+        for line in out.splitlines():
+            if line.startswith("@"):
+                commit_date = line[1:]
+            elif line.startswith(":") and commit_date:
+                _old_mode, _new_mode, old, new, status = line[1:].split(maxsplit=4)
+                if not status.startswith("D"):
+                    changes.append((commit_date, old, new))
+
+    blobs = _read_git_blobs(repo_root, {sha for _d, old, new in changes for sha in (old, new)})
+    for commit_date, old, new in changes:
+        if old not in blobs or new not in blobs:
+            # Added file, or a blob this clone does not have
+            return _parse_git_iso_date(commit_date), False
+        if _content_key(blobs[old], rel_path) != _content_key(blobs[new], rel_path):
+            return _parse_git_iso_date(commit_date), False
     return git_last_touched(repo_root, rel_path), True
 
 
@@ -652,8 +772,7 @@ def build_metadata_sync_command(config_path: str, paths: list[str]) -> str | Non
         "  --write \\\n"
         "  --set-content-date-from-git \\\n"
         "  --targets \\\n"
-        f"  {target_lines} \\\n"
-        "  --ack-meta-commit-marker"
+        f"  {target_lines}"
     )
 
 
@@ -792,22 +911,8 @@ def scan_files(repo_root: Path, cfg: ToolConfig, targets: list[str] | None = Non
 # -----------------------------
 # Update mode
 # -----------------------------
-def _require_meta_marker_ack(write: bool, ack_marker: bool) -> None:
-    """
-    Guardrail: writing metadata/normalization without the marker convention will
-    destroy the meaning of content freshness signals. Require an explicit ack.
-    """
-    if not write:
-        return
-    if ack_marker:
-        return
-    raise SystemExit(
-        "Refusing to write without acknowledging metadata-commit convention.\n"
-        "Re-run with --ack-meta-commit-marker and commit with:\n"
-        f"  {SUGGESTED_TAGGED_COMMIT}\n"
-    )
-
-
+# `ack_meta_commit_marker` parameters below are accepted for compatibility and ignored:
+# content dates no longer depend on commit messages.
 def update_files(
     repo_root: Path,
     cfg: ToolConfig,
@@ -855,8 +960,6 @@ def update_files(
             if merged_base != prev:
                 changed = True
                 if write:
-                    _require_meta_marker_ack(write=True, ack_marker=ack_meta_commit_marker)
-
                     meta.last_metadata_updated = today
                     desired_final = meta_to_jsonable(meta)
 
@@ -886,8 +989,6 @@ def update_files(
             if merged_base != prev:
                 changed = True
                 if write:
-                    _require_meta_marker_ack(write=True, ack_marker=ack_meta_commit_marker)
-
                     meta.last_metadata_updated = today
                     desired_final = meta_to_jsonable(meta)
 
@@ -917,7 +1018,6 @@ def normalize_notebooks(
     Normalize notebooks deterministically (canonical nbformat JSON).
     This is intentionally separated from update() because it causes churn.
     """
-    _require_meta_marker_ack(write=write, ack_marker=ack_meta_commit_marker)
     records = scan_files(repo_root, cfg, targets=targets)
     today = _iso_today()
 
@@ -1138,6 +1238,108 @@ def enforce(cfg: ToolConfig, records: list[FileRecord]) -> list[str]:
 
 
 # -----------------------------
+# TOC coverage
+# -----------------------------
+# Only built pages are published (`only_build_toc_files: true` in `_config.yml`),
+# so a page missing from `_toc.yml` silently disappears from the site unless it
+# is marked as intentionally off-TOC via `deeplabcut.visibility`.
+TOC_SCAN_PATTERN = "docs/**/*.md"
+
+
+class TocIssue(BaseModel):
+    path: str
+    severity: Literal["error", "warning"]
+    reason: str
+
+
+TocIssue.model_rebuild()
+
+
+def check_toc(repo_root: Path, cfg: ToolConfig) -> list[TocIssue]:
+    """Check that every docs page is listed in `_toc.yml` or marked off-TOC.
+
+    A page missing from `_toc.yml` is an error unless its `deeplabcut.visibility`
+    is `unlisted`, `archived` or `orphaned`. A listed page with such a visibility
+    is a warning.
+
+    `read_toc` skips TOC items without a `file:` key, together with their
+    `sections`; pages nested under such an item would be reported as unlisted.
+
+    Args:
+        repo_root: Repository root, containing `_toc.yml`.
+        cfg: Tool config; `scan.exclude` patterns are honoured.
+
+    Returns:
+        Issues sorted by path.
+    """
+    off_toc = {v.value for v in Visibility if v is not Visibility.ONLINE}
+    valid = {v.value for v in Visibility}
+    fix = f"add it to {TOC_FILE} or set `{DLC_NAMESPACE}.visibility` to one of {sorted(off_toc)}"
+
+    listed = {entry.file for entry in read_toc(repo_root / TOC_FILE)}
+    issues: list[TocIssue] = []
+    for path in sorted(p for p in repo_root.glob(TOC_SCAN_PATTERN) if p.is_file()):
+        rel = path.relative_to(repo_root).as_posix()
+        if is_excluded(rel, cfg.scan.exclude):
+            continue
+
+        try:
+            fm, _body, err = read_md_frontmatter(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            # One line: PyYAML messages span several, which GitHub annotations truncate.
+            fm, err = None, "frontmatter_parse_error: " + " ".join(str(exc).split())
+        ns = (fm or {}).get(DLC_NAMESPACE)
+        value = ns.get("visibility") if isinstance(ns, dict) else None
+        if value is not None and not isinstance(value, str):
+            value = repr(value)
+
+        if rel.removesuffix(".md") in listed:
+            if value in off_toc:
+                reason = f"listed in {TOC_FILE} but visibility is {value!r}"
+                issues.append(TocIssue(path=rel, severity="warning", reason=reason))
+            continue
+
+        if value in off_toc:
+            continue
+        if err:
+            cause = err
+        elif value is None:
+            cause = "no visibility set"
+        elif value not in valid:
+            cause = f"invalid visibility {value!r}"
+        else:
+            cause = f"visibility is {value!r}"
+        issues.append(TocIssue(path=rel, severity="error", reason=f"not in {TOC_FILE} ({cause}); {fix}"))
+    return issues
+
+
+def report_toc_issues(issues: list[TocIssue], step_summary: bool) -> int:
+    """Print TOC issues (as GitHub annotations under Actions) and return the exit code."""
+    errors = [i for i in issues if i.severity == "error"]
+    in_actions = bool(os.environ.get("GITHUB_ACTIONS"))
+
+    for i in issues:
+        if in_actions:
+            print(f"::{i.severity} file={i.path},line=1::{i.reason}")
+        print(f"{i.severity.upper()}: {i.path}: {i.reason}")
+
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary and summary_path and issues:
+        lines = ["## Docs TOC coverage", "", "| Severity | Page | Reason |", "| --- | --- | --- |"]
+        for i in issues:
+            reason = i.reason.replace("|", r"\|")
+            lines.append(f"| {i.severity} | `{i.path}` | {reason} |")
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    if errors:
+        print(f"\n{len(errors)} docs page(s) are neither in the TOC nor marked off-TOC.")
+        return 1
+    print("All docs pages are in the TOC or marked off-TOC.")
+    return 0
+
+
+# -----------------------------
 # CLI
 # -----------------------------
 
@@ -1227,7 +1429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     up.add_argument(
         "--ack-meta-commit-marker",
         action="store_true",
-        help=f"Acknowledge that you will commit changes using marker: {META_COMMIT_MARKER}",
+        help="Deprecated; no effect. Content dates no longer depend on commit messages.",
     )
 
     norm = sub.add_parser(
@@ -1252,7 +1454,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     norm.add_argument(
         "--ack-meta-commit-marker",
         action="store_true",
-        help=f"Acknowledge that you will commit changes using marker: {META_COMMIT_MARKER}",
+        help="Deprecated; no effect. Content dates no longer depend on commit messages.",
+    )
+
+    sub.add_parser(
+        "toc",
+        help="Fail if a docs page is neither in _toc.yml nor marked off-TOC via deeplabcut.visibility (read-only)",
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -1261,6 +1468,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     repo_root = find_repo_root(Path.cwd())
     cfg = load_config(config_path)
     out_dir = Path(args.out_dir)
+
+    if args.cmd == "toc":
+        return report_toc_issues(check_toc(repo_root, cfg), step_summary=not args.no_step_summary)
 
     requested_targets = getattr(args, "targets", None)
 

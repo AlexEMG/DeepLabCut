@@ -1,8 +1,14 @@
+---
+deeplabcut:
+  last_content_updated: '2026-12-08'
+  last_metadata_updated: '2026-12-08'
+  ignore: false
+---
 # Docs & Notebooks Checks Tool
 
 This tool scans DeepLabCut documentation pages and notebooks and produces **two independent signals**:
 
-- **`last_content_updated`**: computed from git history as the last *meaningful content* update **excluding metadata-only commits**.
+- **`last_content_updated`**: computed from git history as the date of the last commit that changed the page body or notebook cell sources.
 - **`last_verified`**: a human-controlled date indicating the content was verified to work/be accurate.
 
 In addition, the tool can optionally track:
@@ -79,22 +85,14 @@ If a doc page has **no** frontmatter, the tool can still report staleness (read-
 
 ---
 
-## The metadata-commit marker (critical)
+## How `last_content_updated` is computed
 
-Because metadata updates and notebook normalization can rewrite files, they would normally make git (correctly) report that the file was “updated now”.
+For each commit touching a file, the tool compares the file before and after the commit. The most recent commit with a difference sets the date; adding a file counts as a change. Ignored:
 
-To preserve a meaningful **`last_content_updated`**, **all metadata-only / normalization commits must include the marker**:
+- Markdown frontmatter, and formatting that renders the same: line wrapping, trailing whitespace, escapes, bullet characters, list numbering, indented vs fenced code. Markdown is compared as HTML rendered by `markdown-it-py`, with whitespace collapsed.
+- In notebooks, everything except cell types and sources: metadata, outputs, execution counts, JSON formatting. Markdown cells are compared as above; code cells by Python syntax tree, so formatting and comments are ignored.
 
-- **Marker**: `META_COMMIT_MARKER` (see `tools/docs_and_notebooks_check.py`)
-- **Suggested commit message**: `SUGGESTED_META_COMMIT_MESSAGE`
-
-When you run `update --write` or `normalize --write`, the tool will:
-
-- Require `--ack-meta-commit-marker` (guardrail)
-- Print a suggested commit message
-
-> [!WARNING]
-> If the marker changes in the future, previous iterations still HAVE to be acknowledged to avoid false positives.
+Commit messages are not read, so metadata-only and normalization commits need no special message, and squash merges are classified by their actual diff. `update --write` and `normalize --write` still print `chore(metadata): update docs/notebooks metadata` as a suggested message.
 
 ---
 
@@ -129,16 +127,16 @@ They are currently empty, but can help enforce stricter policies once populated 
 > [!WARNING]
 > `update --write` modifies tracked files. Intended for maintainers (manual), not CI.
 
-#### 3a) Set `last_content_updated` from git (excluding meta commits)
+#### 3a) Set `last_content_updated` from git
 
 ```bash
-python tools/docs_and_notebooks_check.py update   --write   --set-content-date-from-git   --ack-meta-commit-marker
+python tools/docs_and_notebooks_check.py update   --write   --set-content-date-from-git
 ```
 
 #### 3b) Set verification fields (human-controlled)
 
 ```bash
-python tools/docs_and_notebooks_check.py update   --write   --targets docs/page.md examples/JUPYTER/foo.ipynb   --set-last-verified today   --set-verified-for 3.0.0rc13   --ack-meta-commit-marker
+python tools/docs_and_notebooks_check.py update   --write   --targets docs/page.md examples/JUPYTER/foo.ipynb   --set-last-verified today   --set-verified-for 3.0.0rc13
 ```
 
 > Tip: omit `--targets` to operate on all scanned files.
@@ -158,8 +156,30 @@ python tools/docs_and_notebooks_check.py normalize --targets docs/notebook.ipynb
 Write:
 
 ```bash
-python tools/docs_and_notebooks_check.py normalize   --write   --targets docs/notebook.ipynb   --ack-meta-commit-marker
+python tools/docs_and_notebooks_check.py normalize   --write   --targets docs/notebook.ipynb
 ```
+
+### 5) TOC coverage (read-only; fails)
+
+`_config.yml` sets `only_build_toc_files: true`, so a page missing from `_toc.yml` is not built and not published. This command fails if any `docs/**/*.md` is neither listed in `_toc.yml` nor marked as intentionally off-TOC:
+
+```bash
+python tools/docs_and_notebooks_check.py toc
+```
+
+To keep a page out of the TOC on purpose, set its `visibility` to `unlisted`, `archived` or `orphaned` (the `Visibility` values from `tools/docs_and_notebooks_audit.py`):
+
+```yaml
+---
+deeplabcut:
+  visibility: archived
+---
+```
+
+- **Error** (exit 1): page not in `_toc.yml`, and `visibility` is missing, `online` or invalid.
+- **Warning** (exit 0): page in `_toc.yml` but marked `unlisted`, `archived` or `orphaned`.
+
+Pages matching `scan.exclude` in the config are skipped. Under GitHub Actions, issues are also emitted as file annotations and a step-summary table (`--no-step-summary` disables the table).
 
 ---
 
@@ -169,6 +189,7 @@ Recommended CI usage:
 
 - Run `report` on PRs and upload the outputs as artifacts.
 - Run `check` once allowlists are populated (start empty to avoid failures).
+- `toc` runs as a failing step of the main docs build (`.github/workflows/build-main-docs.yml`), on pull requests only. That build is dispatched by intelligent testing when the PR changes docs files.
 
 > [!IMPORTANT]
 > Use `actions/checkout` with `fetch-depth: 0` (or sufficiently deep) so `git log` sees history; shallow clones can cause missing or fallback timestamps.
@@ -176,15 +197,11 @@ Recommended CI usage:
 Dependencies required for this tool (install in the CI job):
 
 ```bash
-pip install pydantic pyyaml nbformat
+pip install pydantic pyyaml nbformat markdown-it-py
 ```
 
 ---
 
 ## Troubleshooting
 
-- If you see `content_date_fallback_to_git_touched`, it usually means one of:
-  - The checkout history is too shallow, or
-  - *All* commits touching the file are metadata commits with the marker.
-
-- If Pydantic raises `class-not-fully-defined` errors, ensure the tool calls `.model_rebuild()` for its models (this is already done in the tool).
+- If you see `content_date_fallback_to_git_touched`, the checkout history is usually too shallow to reach the commit that added the file.

@@ -12,12 +12,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6 import QtWidgets
-from PySide6.QtCore import Qt
+from qtpy import QtWidgets
+from qtpy.QtCore import Qt
 
 from deeplabcut.generate_training_dataset import check_labels
 from deeplabcut.gui.components import DefaultTab
-from deeplabcut.gui.widgets import SkeletonBuilder, launch_napari
+from deeplabcut.gui.widgets import launch_napari, open_skeleton_builder
 
 
 def label_frames(config_path: str | Path | None = None, image_folder: str | Path | None = None):
@@ -144,9 +144,8 @@ class LabelFrames(DefaultTab):
 
     def build_skeleton(self, *args):
         if self.skeleton_builder is None:
-            self.skeleton_builder = SkeletonBuilder(
-                config_path=self.root.config_path,
-                parent=self.root,
-            )
+            self.skeleton_builder = open_skeleton_builder(self.root.config_path, self.root)
+            if self.skeleton_builder is None:
+                return
             self.skeleton_builder.show()
             self.skeleton_builder.destroyed.connect(self._on_skeleton_builder_destroyed)

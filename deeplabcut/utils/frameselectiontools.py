@@ -22,9 +22,16 @@ import math
 
 import cv2
 import numpy as np
+import numpy.typing as npt
 from skimage.util import img_as_ubyte
 from sklearn.cluster import MiniBatchKMeans
 from tqdm import tqdm
+
+
+def _crop_frame_indices(indices: npt.ArrayLike, start: int, stop: int) -> npt.NDArray[np.int_]:
+    """Return the frame indices with ``start <= index < stop``, as an integer array."""
+    indices = np.asarray(indices, dtype=int)
+    return indices[(indices >= start) & (indices < stop)]
 
 
 def UniformFrames(clip, numframes2pick, start, stop, Index=None):
@@ -61,8 +68,7 @@ def UniformFrames(clip, numframes2pick, start, stop, Index=None):
     else:
         startindex = int(np.floor(clip.fps * clip.duration * start))
         stopindex = int(np.ceil(clip.fps * clip.duration * stop))
-        Index = np.array(Index, dtype=int)
-        Index = Index[(Index > startindex) * (Index < stopindex)]  # crop to range!
+        Index = _crop_frame_indices(Index, startindex, stopindex)
         if len(Index) >= numframes2pick:
             return list(np.random.permutation(Index)[:numframes2pick])
         else:
@@ -99,8 +105,7 @@ def UniformFramescv2(cap, numframes2pick, start, stop, Index=None):
     else:
         startindex = int(np.floor(nframes * start))
         stopindex = int(np.ceil(nframes * stop))
-        Index = np.array(Index, dtype=int)
-        Index = Index[(Index > startindex) * (Index < stopindex)]  # crop to range!
+        Index = _crop_frame_indices(Index, startindex, stopindex)
         if len(Index) >= numframes2pick:
             return list(np.random.permutation(Index)[:numframes2pick])
         else:
@@ -145,8 +150,7 @@ def KmeansbasedFrameselection(
     if Index is None:
         Index = np.arange(startindex, stopindex, step)
     else:
-        Index = np.array(Index)
-        Index = Index[(Index > startindex) * (Index < stopindex)]  # crop to range!
+        Index = _crop_frame_indices(Index, startindex, stopindex)
 
     nframes = len(Index)
     if batchsize > nframes:
@@ -247,8 +251,7 @@ def KmeansbasedFrameselectioncv2(
     if Index is None:
         Index = np.arange(startindex, stopindex, step)
     else:
-        Index = np.array(Index)
-        Index = Index[(Index > startindex) * (Index < stopindex)]  # crop to range!
+        Index = _crop_frame_indices(Index, startindex, stopindex)
 
     nframes = len(Index)
     if batchsize > nframes:

@@ -1,3 +1,9 @@
+---
+deeplabcut:
+  last_content_updated: '2026-12-04'
+  last_metadata_updated: '2026-12-08'
+  ignore: false
+---
 # Developer tools useful for maintaining the repository
 
 This document summarizes the developer tooling and workflows used in this repo.
@@ -178,7 +184,7 @@ python -m pip install .[docs]
 jupyter-book build .
 ```
 
-`.github/workflows/build-book.yml` is the canonical CI implementation.
+`.github/workflows/build-main-docs.yml` is the canonical CI implementation (`.github/workflows/build-dev-docs.yml` builds the dev docs).
 
 ---
 

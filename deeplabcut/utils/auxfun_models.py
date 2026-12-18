@@ -18,6 +18,7 @@ https://github.com/DeepLabCut/DeepLabCut/blob/master/AUTHORS
 Licensed under GNU Lesser General Public License v3.0
 """
 
+import warnings
 from pathlib import Path
 
 from deeplabcut.utils import auxiliaryfunctions
@@ -42,6 +43,34 @@ MODELTYPE_FILEPATH_MAP = {
 }
 
 
+def warn_if_end_of_life(modeltype: str, stacklevel: int = 2) -> None:
+    """Warns that a TensorFlow backbone has reached end of life.
+
+    Args:
+        modeltype: The TensorFlow ``net_type``, e.g. ``"efficientnet-b0"``.
+        stacklevel: Stack level for the warning, as in ``warnings.warn``.
+    """
+    message = end_of_life_message(modeltype)
+    if message is not None:
+        warnings.warn(message, FutureWarning, stacklevel=stacklevel + 1)
+
+
+def end_of_life_message(modeltype: str) -> str | None:
+    """Returns the end-of-life notice for a TensorFlow backbone, or None if it is supported.
+
+    Args:
+        modeltype: The TensorFlow ``net_type``, e.g. ``"efficientnet-b0"``.
+    """
+    if not modeltype.startswith("efficientnet"):
+        return None
+    return (
+        f"The TensorFlow '{modeltype}' backbone is deprecated and reached end of life on 2026-12-01. "
+        "It is no longer maintained, and Google no longer serves its ImageNet-pretrained weights. "
+        "For new models, use the PyTorch engine, or 'resnet_50' to stay on TensorFlow. "
+        "See https://github.com/DeepLabCut/DeepLabCut/issues/3644."
+    )
+
+
 # NOTE @deruyter92 2026-07-09: This is only used in TensorFlow code.
 def check_for_weights(modeltype, parent_path) -> str:
     """Gets local path to network weights and checks if they are present.
@@ -55,6 +84,8 @@ def check_for_weights(modeltype, parent_path) -> str:
         )
         # Exit the function early if an unknown modeltype is provided.
         return str(parent_path)
+
+    warn_if_end_of_life(modeltype, stacklevel=3)
 
     exists = False
     model_path = parent_path / MODELTYPE_FILEPATH_MAP[modeltype]
@@ -75,13 +106,22 @@ def check_for_weights(modeltype, parent_path) -> str:
     return str(model_path)
 
 
+class PretrainedWeightsDownloadError(RuntimeError):
+    """Raised when ImageNet-pretrained TensorFlow weights cannot be downloaded."""
+
+
 def download_weights(modeltype, model_path):
     """Downloads the ImageNet pretrained weights for ResNets, MobileNets et al.
 
     from TensorFlow...
+
+    Raises:
+        PretrainedWeightsDownloadError: If the download fails, for example because
+            the upstream host no longer serves the weights.
     """
     import tarfile
-    import urllib
+    import urllib.error
+    import urllib.request
     from io import BytesIO
 
     target_dir = model_path.parents[0]
@@ -93,7 +133,27 @@ def download_weights(modeltype, model_path):
         else:
             url = neturls[modeltype]
         print(f"Downloading a ImageNet-pretrained model from {url}....")
-        response = urllib.request.urlopen(url)
+        try:
+            response = urllib.request.urlopen(url)
+        except (urllib.error.URLError, TimeoutError) as err:
+            expected = target_dir / MODELTYPE_FILEPATH_MAP[modeltype].relative_to(MODEL_BASE_PATH)
+            source = ""
+            if "efficientnet" in modeltype:
+                source = (
+                    f"An archived copy is at https://web.archive.org/web/2025/{url} "
+                    "(see https://github.com/DeepLabCut/DeepLabCut/issues/3644). "
+                )
+            elif modeltype.startswith("mobilenet_v2"):
+                # Google has returned 403 since March 2025; the archive's later captures are of that page
+                source = (
+                    f"An archived copy is at https://web.archive.org/web/2024/{url} "
+                    "(see https://github.com/DeepLabCut/DeepLabCut/issues/3644). "
+                )
+            raise PretrainedWeightsDownloadError(
+                f"Could not download the ImageNet-pretrained weights for '{modeltype}' from {url} ({err}).\n"
+                f"{source}Place the checkpoint files ('{expected.name}*') in '{expected.parent}' yourself, "
+                "or switch to the PyTorch engine, or to 'resnet_50' to stay on TensorFlow."
+            ) from err
         with tarfile.open(fileobj=BytesIO(response.read()), mode="r:gz") as tar:
             tar.extractall(path=target_dir)
     except KeyError:

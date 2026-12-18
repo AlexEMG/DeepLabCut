@@ -47,6 +47,7 @@ from tqdm import trange
 
 from deeplabcut.core.deprecation import renamed_parameter
 from deeplabcut.core.engine import Engine
+from deeplabcut.core.frame_keys import frame_index, frame_key, frame_key_width
 from deeplabcut.pose_estimation_pytorch.config import PoseConfig
 from deeplabcut.utils import auxfun_multianimal, auxiliaryfunctions, visualization
 from deeplabcut.utils.auxfun_videos import VideoWriter, collect_video_paths
@@ -806,11 +807,11 @@ def proc_video(
             # The full data file is not created for single-animal TensorFlow models
             try:
                 full_data = auxiliaryfunctions.load_video_full_data(destfolder, vname, DLCscorer)
-                frames_dict = {
-                    int(key.replace("frame", "")): value
-                    for key, value in full_data.items()
-                    if key.startswith("frame") and key[5:].isdigit()
-                }
+                frames_dict = {}
+                for key, value in full_data.items():
+                    index = frame_index(key, strict=False)
+                    if index is not None:  # skips e.g. the "metadata" entry
+                        frames_dict[index] = value
                 bboxes_list = None
                 if "bboxes" in frames_dict.get(min(frames_dict.keys()), {}):
                     bboxes_list = [frames_dict[key] for key in sorted(frames_dict.keys())]
@@ -1123,8 +1124,6 @@ def create_video_with_all_detections(
                 - snapshot_index
                 - detector_snapshot_index
     """
-    import re
-
     from deeplabcut.core.inferenceutils import Assembler
 
     # TODO @deruyter92 2026-09-01: This should be refactored to ProjectConfig.from_any()
@@ -1164,7 +1163,6 @@ def create_video_with_all_detections(
             print("Creating labeled video for ", video_name)
             h5file = full_pickle.replace("_full.pickle", ".h5")
             data, metadata = auxfun_multianimal.LoadFullMultiAnimalData(h5file)
-            data = dict(data)  # Cast to dict (making a copy) so items can safely be popped
 
             x1, y1 = 0, 0
             if cropping is not None:
@@ -1187,7 +1185,7 @@ def create_video_with_all_detections(
                         bpts.append(bptindex)
                 numjoints = len(bpts)
             frame_names = list(data)
-            frames = [int(re.findall(r"\d+", name)[0]) for name in frame_names]
+            frames = [frame_index(name) for name in frame_names]
             colorclass = plt.cm.ScalarMappable(cmap=cfg["colormap"])
             C = colorclass.to_rgba(np.linspace(0, 1, numjoints))
             colors = (C[:, :3] * 255).astype(np.uint8)
@@ -1268,7 +1266,7 @@ def _create_video_from_tracks(video, tracks, destfolder, output_name, pcutoff, s
 
     vid = VideoWriter(video)
     nframes = len(vid)
-    strwidth = int(np.ceil(np.log10(nframes)))  # width for strings
+    strwidth = frame_key_width(nframes)  # width of the temporary image names
     nx, ny = vid.dimensions
     # cropping!
     X2 = nx  # 1600
@@ -1276,20 +1274,30 @@ def _create_video_from_tracks(video, tracks, destfolder, output_name, pcutoff, s
     # nx=X2-X1
     numtracks = len(tracks.keys()) - 1
     trackids = [t for t in tracks.keys() if t != "header"]
+    # Index the tracks by frame number instead of rebuilding their keys from the frame
+    # count reported by OpenCV, which can differ from the one used to write the keys
+    tracks_by_frame = {}
+    for trackid in trackids:
+        poses = tracks_by_frame[trackid] = {}
+        for key, pose in tracks[trackid].items():
+            index = frame_index(key, strict=False)
+            if index is not None:  # a key that is not a frame key has nothing to draw
+                poses[index] = pose
     cc = np.random.rand(numtracks + 1, 3)
     fig, ax = visualization.prepare_figure_axes(nx, ny, scale)
     im = ax.imshow(np.zeros((ny, nx)))
     markers = sum([ax.plot([], [], ".", c=c) for c in cc], [])
     for index in tqdm(range(nframes)):
         vid.set_to_frame(index)
-        imname = "frame" + str(index).zfill(strwidth)
+        imname = frame_key(index, strwidth)
         image_output = str(Path(destfolder) / (imname + ".png"))
         frame = vid.read_frame()
         if frame is not None and not Path(image_output).is_file():
             im.set_data(frame[:, X1:X2])
             for n, trackid in enumerate(trackids):
-                if imname in tracks[trackid]:
-                    x, y, p = tracks[trackid][imname][:, :3].reshape((-1, 3)).T
+                pose = tracks_by_frame[trackid].get(index)
+                if pose is not None:
+                    x, y, p = pose[:, :3].reshape((-1, 3)).T
                     markers[n].set_data(x[p > pcutoff], y[p > pcutoff])
                 else:
                     markers[n].set_data([], [])
@@ -1327,20 +1335,25 @@ def create_video_from_pickled_tracks(video, pickle_file, destfolder="", output_n
     _create_video_from_tracks(video, tracks, destfolder, output_name, pcutoff)
 
 
+def _default_confidence_to_alpha(x, pcutoff: float):
+    if pcutoff == 0:
+        return x
+    return np.clip((x - pcutoff) / (1 - pcutoff), 0, 1)
+
+
 def _get_default_conf_to_alpha(
     confidence_to_alpha: bool,
     pcutoff: float,
 ) -> Callable[[float], float] | None:
-    """Creates the default confidence_to_alpha function."""
+    """Creates the default confidence_to_alpha function.
+
+    A partial of a module-level function rather than a closure, so it can be
+    pickled and sent to the worker processes of create_labeled_video.
+    """
     if not confidence_to_alpha:
         return None
 
-    def default_confidence_to_alpha(x):
-        if pcutoff == 0:
-            return x
-        return np.clip((x - pcutoff) / (1 - pcutoff), 0, 1)
-
-    return default_confidence_to_alpha
+    return partial(_default_confidence_to_alpha, pcutoff=pcutoff)
 
 
 if __name__ == "__main__":

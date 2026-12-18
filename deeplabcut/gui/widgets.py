@@ -15,12 +15,13 @@ from queue import Queue
 
 import napari
 import numpy as np
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
 from matplotlib.widgets import Button, LassoSelector, RectangleSelector
-from PySide6 import QtCore, QtWidgets
-from PySide6.QtGui import QAction, QCursor, QStandardItem, QStandardItemModel, Qt
+from qtpy import QtCore, QtWidgets
+from qtpy.QtCore import Qt
+from qtpy.QtGui import QAction, QCursor, QStandardItem, QStandardItemModel
 
 from deeplabcut.utils import auxiliaryfunctions
 from deeplabcut.utils.auxfun_videos import VideoWriter
@@ -523,13 +524,38 @@ class FrameCropper(QtWidgets.QDialog):
         )
 
 
+def open_skeleton_builder(config_path, parent):
+    """Create the Skeleton Builder.
+
+    Args:
+        config_path: Path of the project's config.yaml.
+        parent: The main window.
+
+    Returns:
+        The builder, not yet shown, or ``None`` when no labeled frame could be used.
+    """
+    try:
+        return SkeletonBuilder(config_path=config_path, parent=parent)
+    except OSError as e:
+        QtWidgets.QMessageBox.warning(
+            parent,
+            "Skeleton Builder",
+            f"{e}\n\nThe skipped folders are listed in the logs.",
+        )
+        return None
+
+
 class SkeletonBuilder(BaseSkeletonBuilder, QtWidgets.QDialog):
     def __init__(self, config_path, *, parent=None):
         QtWidgets.QDialog.__init__(self, parent)
         self._parent = parent
         self.setWindowTitle("Skeleton Builder")
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        BaseSkeletonBuilder.__init__(self, config_path)
+        try:
+            BaseSkeletonBuilder.__init__(self, config_path)
+        except Exception:
+            self.deleteLater()
+            raise
 
     def build_ui(self):
         self.fig = Figure()

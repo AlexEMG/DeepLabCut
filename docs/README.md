@@ -1,8 +1,9 @@
 ---
 deeplabcut:
-  last_content_updated: '2022-08-30'
-  last_metadata_updated: '2026-03-06'
+  last_content_updated: '2026-06-29'
+  last_metadata_updated: '2026-11-26'
   ignore: false
+  visibility: orphaned
 ---
 
 <!-- We currently use the root README.md for the main documentation -->

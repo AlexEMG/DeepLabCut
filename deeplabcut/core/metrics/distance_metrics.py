@@ -12,11 +12,16 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 import deeplabcut.core.metrics.matching as matching
 from deeplabcut.core.crossvalutils import find_closest_neighbors
-from deeplabcut.core.inferenceutils import calc_object_keypoint_similarity
+from deeplabcut.core.inferenceutils import (
+    calc_object_keypoint_similarity,
+    calc_oks_scale_squared,
+)
 
 
 def compute_oks_matrix(
@@ -95,6 +100,11 @@ def compute_oks(
         gt = gt[np.sum(np.all(~np.isnan(gt), axis=-1), axis=-1) > 1]
         pred = pred[np.sum(np.all(~np.isnan(pred), axis=-1), axis=-1) > 1]
 
+        # OKS normalizes distances by the spatial extent of the ground truth pose, so
+        # poses without any extent (e.g. collinear "1D" keypoints) can never be scored.
+        # Drop them like the individuals filtered above.
+        gt = gt[[not np.isnan(calc_oks_scale_squared(pose[:, :2], oks_bbox_margin)) for pose in gt],]
+
         oks_matrix = compute_oks_matrix(
             gt[:, :, :2],
             pred[:, :, :2],
@@ -104,6 +114,24 @@ def compute_oks(
 
         total_gt += len(gt)
         pose_data.append((gt, pred, oks_matrix))
+
+    if total_gt == 0:
+        # No GT individual can be scored by OKS (fewer than 2 visible keypoints, no
+        # spatial extent, or no GT at all), so mAP/mAR are undefined
+        warnings.warn(
+            "Could not compute mAP/mAR: OKS needs ground truth individuals with at least "
+            "2 visible keypoints spanning a non-zero area, and none meet this requirement.\n"
+            "This can happen for:\n"
+            "- Projects with a single bodypart\n"
+            "- When a single bodypart is visible in the ground truth\n"
+            "- Ground truth where visible keypoints are collinear or coincident "
+            "(setting `oks_bbox_margin` > 0 makes these scorable)\n"
+            "mAP and mAR will be reported as NaN rather than 0. If an OKS-based metric "
+            "(e.g. `test.mAP` or `test.mAR`) is the key metric used to select the best "
+            "snapshot, none will be saved (regular snapshots are unaffected).",
+            stacklevel=2,
+        )
+        return {"mAP": float("nan"), "mAR": float("nan")}
 
     precisions, recalls = [], []
     for oks_threshold in oks_thresholds:

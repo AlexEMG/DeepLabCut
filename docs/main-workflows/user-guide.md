@@ -1,7 +1,7 @@
 ---
 deeplabcut:
-  last_content_updated: '2025-06-30'
-  last_metadata_updated: '2026-03-06'
+  last_content_updated: '2026-11-23'
+  last_metadata_updated: '2026-12-08'
   ignore: false
   visibility: online
 ---
@@ -95,7 +95,7 @@ The 5 phases of the DeepLabCut workflow. The expected outputs are indicated in t
 
 ```{admonition} Automated multi-animal tracking
 ---
-class-container: multi-animal
+class: multi-animal
 ---
   For multi-animal projects, the video-analysis step contains an automated tracking step. More information is available in the {ref}`multi-animal tracking guide <file:multi-animal-tracking>`.
 ```
@@ -481,7 +481,7 @@ bar to navigate across the video and grab a frame to extract.
 The user can also look at the extracted frames and e.g. delete frames (from the directory) that are too similar before
 reloading the set and then manually annotating them.
 
-````{comment}
+<!--
 ```{figure} https://static1.squarespace.com/static/57f6d51c9f74566f55ecf271/t/5c71bfbc71c10b4a23d20567/1550958540700/cropMANUAL.gif?format=750w
 ---
 name: fig-manual-frame-selection
@@ -490,7 +490,7 @@ width: 70%
 align: center
 ---
 Manual frame selection using the `extract_frames` GUI.
-````
+-->
 
 ##### API Docs
 
@@ -635,6 +635,9 @@ saves file sets as both Linux and Windows for you).
 
 - If you move your project folder, you must only change the `project_path` (which is done automatically) in the main
   config.yaml file - that's it - no need to change the video paths, etc! Your project is fully portable.
+
+- Only use project folders, models and analysis outputs from sources you trust: some of these files
+  can run code when they are loaded. See {ref}`untrusted-project-files`.
 
 - Be aware you select your neural network backbone at this stage. As of DLC3+ we support PyTorch (and TensorFlow, but
   this will be phased out).

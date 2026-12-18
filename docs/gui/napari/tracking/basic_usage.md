@@ -1,10 +1,10 @@
 ---
 deeplabcut:
-  last_metadata_updated: '2026-09-28'
+  last_metadata_updated: '2026-12-08'
   last_verified: '2026-09-28'
   verified_for: 3.0.2
   ignore: false
-  last_content_updated: '2026-09-28'
+  last_content_updated: '2026-11-18'
 ---
 
 (file:napari-dlc-tracking-basic-usage)=
@@ -76,7 +76,6 @@ pip install napari-deeplabcut[tracking]
 ```{figure} ../../../images/napari/tracking/controls.png
 ---
 name: tracking-controls
-caption: Tracking Controls widget with annotated keypoints and tracking results.
 ---
 Tracking Controls widget with annotated keypoints and tracking results.
 ```

@@ -13,6 +13,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from deeplabcut.core.frame_keys import frame_key
 from deeplabcut.pose_tracking_pytorch.config import cfg
 from deeplabcut.pose_tracking_pytorch.model import build_dlc_transformer
 from deeplabcut.pose_tracking_pytorch.model.backbones import dlc_base_kpt_TransReID
@@ -47,8 +48,8 @@ class DLCTrans:
         coord_a_img, frame_a = inp_a
         coord_b_img, frame_b = inp_b
 
-        frame_a = "frame" + str(frame_a).zfill(zfill_width)
-        frame_b = "frame" + str(frame_b).zfill(zfill_width)
+        frame_a = frame_key(frame_a, zfill_width)
+        frame_b = frame_key(frame_b, zfill_width)
 
         vec_a = query_feature_by_coord_in_img_space(feature_dict, frame_a, coord_a_img)
 

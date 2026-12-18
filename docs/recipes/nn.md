@@ -1,7 +1,7 @@
 ---
 deeplabcut:
-  last_content_updated: '2025-06-30'
-  last_metadata_updated: '2026-03-06'
+  last_content_updated: '2026-11-18'
+  last_metadata_updated: '2026-12-08'
   ignore: false
 ---
 
@@ -42,7 +42,7 @@ augmentation variables defined in the:
 - PyTorch Engine: [docs for the `pytorch_config.yaml` file](dlc3-pytorch-config)
 - TensorFlow Engine: [default pose_cfg.yaml file](https://github.com/DeepLabCut/DeepLabCut/blob/main/deeplabcut/pose_cfg.yaml#L23-L74)
 
-For the single-animal TensorFlow models, [you have several options](https://deeplabcut.github.io/DeepLabCut/docs/standardDeepLabCut_UserGuide.html#f-create-training-dataset-s-and-selection-of-your-neural-network)
+For the single-animal TensorFlow models, {ref}`you have several options <create-training-dataset>`
 for image augmentation when calling `create_training_dataset`
 
 An in-depth tutorial on image augmentation and training hyperparameters can be found [
@@ -143,6 +143,16 @@ red - read more here: https://arxiv.org/abs/1909.11229)
 </p>
 
 ### When should I use an EfficientNet?
+
+```{warning}
+The TensorFlow EfficientNet backbones (`efficientnet-b0` to `efficientnet-b6`) are deprecated
+and reached end of life on 1 December 2026. Google no longer serves their ImageNet-pretrained
+weights, so DeepLabCut cannot download them. For new models, use the PyTorch engine, or
+`resnet_50` to stay on TensorFlow. If you still need an EfficientNet backbone, download its weights from the
+[Internet Archive](https://web.archive.org/web/2025/https://storage.googleapis.com/cloud-tpu-checkpoints/efficientnet/ckptsaug/efficientnet-b0.tar.gz)
+(replace `b0` with your variant) and follow the steps in
+[#3644](https://github.com/DeepLabCut/DeepLabCut/issues/3644).
+```
 
 Built with inverse residual blocks like MobileNets, but more powerful than ResNets, due
 to optimal depth/width/resolution scaling, [EfficientNet](https://arxiv.org/abs/1905.11946) are an excellent choice if you want speed and

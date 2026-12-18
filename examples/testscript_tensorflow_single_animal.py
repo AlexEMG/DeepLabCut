@@ -40,6 +40,7 @@ configure_pandas_future_if_enabled()
 import deeplabcut  # noqa: E402
 from deeplabcut.core.engine import Engine  # noqa: E402
 from deeplabcut.utils import auxiliaryfunctions  # noqa: E402
+from deeplabcut.utils.auxfun_models import PretrainedWeightsDownloadError, check_for_weights  # noqa: E402
 
 matplotlib.use("Agg")  # Non-interactive backend, for CI/CD on Windows
 
@@ -65,6 +66,17 @@ if __name__ == "__main__":
 
     DESTFOLDER = None
     NET = random.choice(MODELS)
+
+    # FIXME @deruyter92 2026-12-09 [TEMPORARY] (see #3644): Google's EfficientNet bucket returns HTTP 403.
+    # Fall back only for that host, so the real backbone is tested again as soon as pretrained_model_urls.yaml moves.
+    if NET.startswith("efficientnet"):
+        try:
+            check_for_weights(NET, auxiliaryfunctions.get_deeplabcut_path())
+        except PretrainedWeightsDownloadError as err:
+            if "storage.googleapis.com/cloud-tpu-checkpoints" not in str(err):
+                raise
+            print(f"::warning title=Pretrained weights unavailable::{err} Falling back to resnet_50.")
+            NET = "resnet_50"
 
     augmenter_type = "default"  # = imgaug!!
     augmenter_type2 = "scalecrop"

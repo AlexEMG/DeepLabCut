@@ -99,7 +99,9 @@ class VideoReader:
                 f"-select_streams v:0 -show_entries stream=nb_read_frames "
                 f"-of default=nokey=1:noprint_wrappers=1"
             )
-            output = subprocess.check_output(command, shell=True, stderr=subprocess.STDOUT)
+            # Keep stderr apart: decoder warnings printed by ffprobe would
+            # otherwise end up in front of the frame count.
+            output = subprocess.check_output(command, shell=True, stderr=subprocess.PIPE)
             self._n_frames_robust = int(output)
         return self._n_frames_robust
 

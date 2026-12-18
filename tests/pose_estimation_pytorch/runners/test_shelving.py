@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from deeplabcut.core.frame_keys import frame_key, read_frame_key_width
 from deeplabcut.pose_estimation_pytorch.runners.shelving import (
     ShelfReader,
     ShelfWriter,
@@ -91,6 +92,23 @@ def test_key_str_width(tmp_path, num_frames, width):
     reader.open()
     expected_key = "frame" + "0".zfill(width)
     assert expected_key in reader.keys()
+    reader.close()
+
+
+def test_read_frame_key_width_uses_stored_width(tmp_path):
+    """The key width follows the frame count given to the writer, not the number of
+    frames that were written, so readers must not recompute it from the keys."""
+    writer = ShelfWriter(POSE_CFG, tmp_path / "shelf", num_frames=1000)
+    writer.open()
+    for _ in range(3):
+        writer.add_prediction(_make_bodyparts())
+    writer.close()
+
+    reader = ShelfReader(tmp_path / "shelf")
+    reader.open()
+    width = read_frame_key_width(reader)
+    assert width == 3
+    assert all(frame_key(i, width) in reader.keys() for i in range(3))
     reader.close()
 
 

@@ -1,0 +1,62 @@
+name: Canary lane
+
+# Reusable canary lane: the test suite against dependency versions other than
+# the ones the main matrix resolves to (newest resolutions, in-place upgrades and
+# the declared floors). Called by intelligent-testing.yml on PRs and pushes, and
+# by scheduled-canary.yml on a timer to catch upstream releases that break us.
+
+on:
+  workflow_call:
+    inputs:
+      concurrency_key:
+        required: false
+        type: string
+        default: ""
+      ref:
+        description: "Git ref to test (default: the commit that triggered the run)"
+        required: false
+        type: string
+        default: ""
+      continue_on_error:
+        description: "Let non-strict cells fail without failing the job"
+        required: false
+        type: boolean
+        default: true
+      strict_cells:
+        description: "Make cells marked strict fail the job"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    name: Canary
+    uses: ./.github/workflows/python-package.yml
+    with:
+      concurrency_key: ${{ inputs.concurrency_key }}
+      ref: ${{ inputs.ref }}
+      matrix_json: >-
+        {
+          "include": [
+            {"id":"resolve-py312","os":"ubuntu-latest","python-version":"3.12","extras":"","strict":"true"},
+            {"id":"resolve-py310","os":"ubuntu-latest","python-version":"3.10","extras":"","strict":"true"},
+            {"id":"floor-py310","os":"ubuntu-latest","python-version":"3.10","extras":"","floor":"true","strict":"true"},
+            {"id":"inplace-np2-py312","os":"ubuntu-latest","python-version":"3.12","extras":"","pip_overrides":"numpy>=2"},
+            {"id":"inplace-np1-py312","os":"ubuntu-latest","python-version":"3.12","extras":"","pip_overrides":"numpy<2"},
+            {"id":"matplotlib","os":"ubuntu-latest","python-version":"3.12","extras":"","pip_overrides":"matplotlib>=3.9","strict":"true"},
+            {"id":"pandas","os":"ubuntu-latest","python-version":"3.12","extras":"","pip_overrides":"pandas>=3"},
+            {"id":"albumentations","os":"ubuntu-latest","python-version":"3.12","extras":"","pip_overrides":"albumentations>=2"}
+          ]
+        }
+      full_suite: false
+      pytest_paths_json: '["tests"]'
+      functional_scripts_json: >-
+        [
+          "examples/testscript_pytorch_single_animal.py",
+          "examples/testscript_pytorch_multi_animal.py"
+        ]
+      continue_on_error: ${{ inputs.continue_on_error }}
+      strict_cells: ${{ inputs.strict_cells }}

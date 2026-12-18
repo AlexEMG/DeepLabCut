@@ -31,12 +31,12 @@ def generate_train_triplets_from_pickle(path_to_track, n_triplets=1000):
 
 
 def save_train_triplets(feature_fname, triplets, out_name):
+    from deeplabcut.core.frame_keys import frame_key, read_frame_key_width
+
     ret_vecs = []
 
     feature_dict = shelve.open(feature_fname, protocol=pickle.DEFAULT_PROTOCOL)
-
-    nframes = max(len(feature_dict.keys()), 2)
-    zfill_width = int(np.ceil(np.log10(nframes)))
+    zfill_width = read_frame_key_width(feature_dict)
 
     for triplet in triplets:
         anchor, pos, neg = triplet[0], triplet[1], triplet[2]
@@ -45,9 +45,9 @@ def save_train_triplets(feature_fname, triplets, out_name):
         pos_coord, pos_frame = pos
         neg_coord, neg_frame = neg
 
-        anchor_frame = "frame" + str(anchor_frame).zfill(zfill_width)
-        pos_frame = "frame" + str(pos_frame).zfill(zfill_width)
-        neg_frame = "frame" + str(neg_frame).zfill(zfill_width)
+        anchor_frame = frame_key(anchor_frame, zfill_width)
+        pos_frame = frame_key(pos_frame, zfill_width)
+        neg_frame = frame_key(neg_frame, zfill_width)
 
         if anchor_frame in feature_dict and pos_frame in feature_dict and neg_frame in feature_dict:
             # only try to find these features if they are in the dictionary

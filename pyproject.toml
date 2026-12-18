@@ -4,7 +4,7 @@ requires = [ "setuptools>=61" ]
 
 [project]
 name = "deeplabcut"
-version = "3.0.3"
+version = "3.0.4"
 description = "Markerless pose-estimation of user-defined features with deep learning"
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = [
@@ -37,7 +37,7 @@ dependencies = [
   "h5py>=3.15.1; platform_system=='Darwin'",
   "huggingface-hub>=0.23",
   "imageio-ffmpeg",
-  "matplotlib>=3.3,!=3.7,!=3.7.1",
+  "matplotlib>=3.5,!=3.7,!=3.7.1",
   "networkx>=2.6",
   "numba>=0.60",
   "numpy>=1.22.4",
@@ -45,16 +45,20 @@ dependencies = [
   "packaging>=26",
   # Migration to pandas 3.0 is tracked in https://github.com/DeepLabCut/DeepLabCut/issues/3362.
   "pandas[hdf5,performance]>=2.2,<3",
-  "pillow>=7.1",
+  # scikit-image and scikit-learn floors: oldest releases with Python 3.10 wheels.
+  # pillow: oldest with Python 3.10 wheels outside torchvision 0.15's `!=8.3.*`.
+  "pillow>=8.4",
   "pycocotools",
   "pydantic>=2.12,<3",
   "pyyaml",
-  "ruamel-yaml>=0.15",
-  "scikit-image>=0.17",
-  "scikit-learn>=1",
+  # ruamel-yaml<0.16 is sdist-only with a C extension that no longer compiles.
+  "ruamel-yaml>=0.16",
+  "scikit-image>=0.19",
+  "scikit-learn>=1.0.2",
   "scipy>=1.9",
-  "statsmodels>=0.11",
-  "tables>3.8",
+  # statsmodels<0.13.5 fails to import with pandas 2 (removed Int64Index).
+  "statsmodels>=0.13.5",
+  "tables>=3.8",
   "timm",
   "torch>=2",
   "torchvision",
@@ -74,6 +78,7 @@ gui = [
   "pyside6<6.10; platform_system=='Linux' and platform_machine=='x86_64'",
   "qdarkstyle==3.1; platform_system=='Linux' and platform_machine=='x86_64'",
   "qdarkstyle>=3.1; platform_system!='Linux' or platform_machine!='x86_64'",
+  "qtpy>=2.4",
 ]
 openvino = [ "openvino-dev==2022.1" ]
 docs = [
@@ -82,7 +87,8 @@ docs = [
 ]
 fmpose3d = [ "fmpose3d>=0.0.8" ]
 # Use only one of [tf, tf-cu11, tf-cu12, tf-latest]. Do not combine extras.
-# NumPy <2 is declared where TF itself does not. TF 2.15–2.18 cap NumPy themselves.
+# imgaug 0.4 (unmaintained) breaks on NumPy 2, so every TF extra needs NumPy <2.
+# It is declared where TF itself does not cap it (TF 2.15–2.17 do; 2.14.0 and >=2.18 do not).
 tf = [
   "imgaug>=0.4",
   # py<3.12 may resolve tensorflow 2.14.0 (no NumPy upper bound on PyPI).
@@ -114,8 +120,9 @@ tf-cu11 = [
 ]
 tf-cu12 = [
   "imgaug>=0.4",
+  # tensorflow 2.18 allows NumPy 2.0.x (`numpy<2.1.0,>=1.26.0`), which imgaug does not support.
+  "numpy>=1.26,<2",
   "protobuf<7",
-  # No numpy cap needed: tensorflow 2.18 declares `numpy<2.1.0,>=1.26.0`
   "tensorflow==2.18",
   "tensorflow-metal==1.2; platform_system=='Darwin'",
   "tensorpack==0.11",
@@ -126,6 +133,8 @@ tf-cu12 = [
 ]
 tf-latest = [
   "imgaug>=0.4",
+  # Same as [tf-cu12]; no NumPy 1.x wheels for py>=3.13, so this extra needs py<=3.12.
+  "numpy>=1.26,<2",
   "protobuf<7",
   "tensorflow>=2.18",
   "tensorflow-metal>=1.2; platform_system=='Darwin'",

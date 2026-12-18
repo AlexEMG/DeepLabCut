@@ -1,7 +1,7 @@
 ---
 deeplabcut:
-  last_content_updated: '2026-02-10'
-  last_metadata_updated: '2026-03-06'
+  last_content_updated: '2026-11-18'
+  last_metadata_updated: '2026-12-08'
   ignore: false
   visibility: online
   status: outdated
@@ -16,7 +16,7 @@ deeplabcut:
 ## Quick summary
 
 On our {ref}`install page <sec:hardware-considerations-during-install>`
-we highlight that for GPU computing through standard installation you need a NVIDIA GPU, with at least 8 GB of memory. If you have an Intel or AMD GPU, and are on windows, there is an alternative method of installation available which is shown on the [installation tips page](installation-tips) under "How to install Deeplabcut for Intel and AMD GPUs".
+we highlight that for GPU computing through standard installation you need a NVIDIA GPU, with at least 8 GB of memory.
 Note, some info is repeated here, and will be updated as systems and hardware changes.
 
 ### Computer

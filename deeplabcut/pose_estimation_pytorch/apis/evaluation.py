@@ -491,6 +491,7 @@ def evaluate_snapshot(
             (if there are any). If a dict is provided, the keys should be bodyparts
             mapping to pcutoff values for each bodypart. Bodyparts that are not defined
             in the dict will have pcutoff set to 0.6.
+            With `comparison_bodyparts`, only the values for the selected bodyparts are used.
         bboxes_pcutoff: The cutoff to use for plotting bounding boxes from detectors.
             When `None`, the cutoff will be loaded from the project config.
     """
@@ -545,9 +546,7 @@ def evaluate_snapshot(
 
     if pcutoff is None:
         pcutoff = cfg.get("pcutoff", 0.6)
-    elif isinstance(pcutoff, dict):
-        pcutoff = [pcutoff.get(bpt, 0.6) for bpt in eval_parameters.bodyparts + eval_parameters.unique_bpts]
-    _validate_pcutoff(parameters.bodyparts, parameters.unique_bpts, pcutoff)
+    pcutoff = _get_evaluation_pcutoff(pcutoff, parameters, eval_parameters)
 
     predictions = {}
     rmse_per_bodypart = {}
@@ -710,6 +709,7 @@ def evaluate_network(
             (if there are any). If a dict is provided, the keys should be bodyparts
             mapping to pcutoff values for each bodypart. Bodyparts that are not defined
             in the dict will have pcutoff set to 0.6.
+            With `comparison_bodyparts`, only the values for the selected bodyparts are used.
 
     Examples:
         If you want to evaluate on shuffle 1 without plotting predictions.
@@ -856,7 +856,10 @@ def save_evaluation_results(df_scores: pd.DataFrame, scores_path: Path, print_re
     combined_scores_path = scores_path.parent.parent / "CombinedEvaluation-results.csv"
     if combined_scores_path.exists():
         df_existing_results = pd.read_csv(combined_scores_path, index_col=[0, 1, 2, 3, 4])
-        df_scores = df_scores.combine_first(df_existing_results)
+        # The rows for the model that was just evaluated must be replaced
+        # to avoid backfilling NaN cells with values from the previous evaluation
+        df_existing_results = df_existing_results.drop(index=df_scores.index, errors="ignore")
+        df_scores = pd.concat([df_scores, df_existing_results])
 
     df_scores = df_scores.sort_index()
     df_scores.to_csv(combined_scores_path)
@@ -912,6 +915,43 @@ def _validate_pcutoff(
             f"Found a list containing {len(pcutoff)} elements, but there are "
             f"{total_bodyparts} total bodyparts, which are {bodyparts + unique_bpts}."
         )
+
+
+def _get_evaluation_pcutoff(
+    pcutoff: float | list[float] | dict[str, float],
+    parameters: PoseDatasetParameters,
+    eval_parameters: PoseDatasetParameters,
+) -> float | list[float]:
+    """Gets the pcutoff values for the bodyparts selected for evaluation.
+
+    Args:
+        pcutoff: A single cutoff, a list with one value for each bodypart and each
+            unique bodypart in `parameters`, or a dict mapping bodypart names to
+            cutoffs (bodyparts missing from the dict use 0.6).
+        parameters: The parameters of all bodyparts output by the model.
+        eval_parameters: The parameters of the bodyparts selected for evaluation.
+
+    Returns:
+        The single cutoff, or a list with one value for each bodypart and then each
+        unique bodypart in `eval_parameters`.
+
+    Raises:
+        ValueError: If `pcutoff` is a list that does not have one value for each
+            bodypart and unique bodypart in `parameters`.
+    """
+    if isinstance(pcutoff, (int, float)):
+        return pcutoff
+
+    if isinstance(pcutoff, dict):
+        return [pcutoff.get(bpt, 0.6) for bpt in eval_parameters.bodyparts + eval_parameters.unique_bpts]
+
+    _validate_pcutoff(parameters.bodyparts, parameters.unique_bpts, pcutoff)
+    num_bodyparts = len(parameters.bodyparts)
+    bodypart_cutoffs = dict(zip(parameters.bodyparts, pcutoff[:num_bodyparts], strict=False))
+    unique_cutoffs = dict(zip(parameters.unique_bpts, pcutoff[num_bodyparts:], strict=False))
+    return [bodypart_cutoffs[bpt] for bpt in eval_parameters.bodyparts] + [
+        unique_cutoffs[bpt] for bpt in eval_parameters.unique_bpts
+    ]
 
 
 def _get_keypoints_to_use(

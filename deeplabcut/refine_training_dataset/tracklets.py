@@ -9,13 +9,13 @@
 # Licensed under GNU Lesser General Public License v3.0
 #
 import pickle
-import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from tqdm import trange
 
+from deeplabcut.core.frame_keys import frame_index
 from deeplabcut.post_processing import columnwise_spline_interp
 from deeplabcut.utils import auxiliaryfunctions
 
@@ -80,14 +80,11 @@ class TrackletManager:
         if not len(temp):
             raise OSError("Tracklets are empty.")
 
-        def get_frame_ind(s):
-            return int(re.findall(r"\d+", s)[0])
-
         # Drop tracklets that are too short
         tracklets_sorted = []
         last_frames = []
         for tracklet in temp:
-            last_frames.append(get_frame_ind(list(tracklet)[-1]))
+            last_frames.append(frame_index(list(tracklet)[-1]))
             if len(tracklet) > self.min_tracklet_len:
                 tracklets_sorted.append(tracklet)
         self.nframes = max(last_frames) + 1
@@ -102,7 +99,7 @@ class TrackletManager:
             tracklets_single = np.full((self.nframes, len(bodyparts_single) * 3), np.nan, np.float16)
             for _ in trange(len(tracklets_sorted)):
                 tracklet = tracklets_sorted.pop()
-                inds, temp = zip(*[(get_frame_ind(k), v) for k, v in tracklet.items()], strict=False)
+                inds, temp = zip(*[(frame_index(k), v) for k, v in tracklet.items()], strict=False)
                 inds = np.asarray(inds)
                 data = np.asarray(temp, dtype=np.float16)
                 data_single = data[:, mask_single]
@@ -203,7 +200,7 @@ class TrackletManager:
             )
             for n, tracklet in enumerate(tracklets_sorted[::-1]):
                 for frame, data in tracklet.items():
-                    i = get_frame_ind(frame)
+                    i = frame_index(frame)
                     tracklets_raw[n, i] = data
             self.data = tracklets_raw.swapaxes(0, 1).reshape((self.nframes, -1, 3)).swapaxes(0, 1)
             self.xy = self.data[:, :, :2]

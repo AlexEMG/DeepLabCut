@@ -182,7 +182,7 @@ CATEGORY_RULES = validate_category_rules(
                 all_of(suffix(".md", ".rst"), case_insensitive_match("docs")),
                 all_of(suffix(".ipynb"), case_insensitive_match("docs")),
                 equals("_config.yml", "_toc.yml"),
-                equals(".github/workflows/build-book.yml"),
+                equals(".github/workflows/build-main-docs.yml", ".github/workflows/build-dev-docs.yml"),
             ],
             pytest_paths=[
                 # NOTE:

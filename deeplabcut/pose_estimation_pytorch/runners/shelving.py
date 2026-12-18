@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from deeplabcut.core.frame_keys import frame_key, frame_key_width
+
 
 class ShelfManager:
     """Class to manage shelf data."""
@@ -73,23 +75,6 @@ class ShelfReader(ShelfManager):
         return self._db[item]
 
 
-def frame_key_width(num_frames: int | None, default: int = 5) -> int:
-    """Returns the zero-fill width for frame keys in a full-data dict.
-
-    Args:
-        num_frames: The number of frames in the video, if known.
-        default: The width to use when the number of frames is unknown.
-
-    Returns:
-        The number of leading zeros to pad frame indices with.
-    """
-    if num_frames is None:
-        return default
-    if num_frames <= 1:
-        return 1
-    return int(np.ceil(np.log10(num_frames)))
-
-
 class ShelfWriter(ShelfManager):
     """Writes data to a shelf on-the-fly during video analysis.
 
@@ -99,13 +84,14 @@ class ShelfWriter(ShelfManager):
         num_frames: The number of frames in the video. Used to set the number of
             leading 0s in the keys of the dictionary. Default is 5 if the number of
             frames is not given.
+        flag: The shelve.open flag.
 
     Attributes:
         filepath: The path to the shelf.
     """
 
-    def __init__(self, pose_cfg: dict, filepath: str | Path, num_frames: int | None = None):
-        super().__init__(filepath, flag="c")
+    def __init__(self, pose_cfg: dict, filepath: str | Path, num_frames: int | None = None, flag: str = "c"):
+        super().__init__(filepath, flag=flag)
         self._pose_cfg = pose_cfg
         self._num_frames = num_frames
         self._frame_index = 0
@@ -134,7 +120,7 @@ class ShelfWriter(ShelfManager):
         if not self._open:
             raise ValueError("You must call open() before adding data!")
 
-        key = "frame" + str(self._frame_index).zfill(self._str_width)
+        key = frame_key(self._frame_index, self._str_width)
 
         # convert bodyparts to shape (num_bpts, num_assemblies, 3)
         bodyparts = bodyparts.transpose((1, 0, 2))
@@ -228,7 +214,7 @@ class FeatureShelfWriter(ShelfWriter):
         if not self._open:
             raise ValueError("You must call open() before adding data!")
 
-        key = "frame" + str(self._frame_index).zfill(self._str_width)
+        key = frame_key(self._frame_index, self._str_width)
 
         # bodyparts to shape (num_assemblies, num_bpts, xy)
         coordinates = bodyparts[:, :, :2]

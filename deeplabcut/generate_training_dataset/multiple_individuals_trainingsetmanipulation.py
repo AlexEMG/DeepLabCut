@@ -143,13 +143,8 @@ def create_multianimaltraining_dataset(
                     * ``resnet_50``
                     * ``resnet_101``
                     * ``resnet_152``
-                    * ``efficientnet-b0``
-                    * ``efficientnet-b1``
-                    * ``efficientnet-b2``
-                    * ``efficientnet-b3``
-                    * ``efficientnet-b4``
-                    * ``efficientnet-b5``
-                    * ``efficientnet-b6``
+                    * ``efficientnet-b0`` to ``efficientnet-b6``: deprecated, end of life
+                      since 2026-12-01 (see https://github.com/DeepLabCut/DeepLabCut/issues/3644)
                 PyTorch (call ``deeplabcut.pose_estimation_pytorch.available_models()``
                 for a complete list)
                     * ``animaltokenpose_base``

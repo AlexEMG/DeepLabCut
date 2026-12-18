@@ -13,12 +13,23 @@
 surfaces mutation patterns that should be guarded by ``copy=True``.
 """
 
+# NOTE: @C-Achard 2026-09-04 : [CLEANUP-COLLECTEDDATA-FIXTURES] _make_dlc_df below is another variant of the
+# CollectedData frame that at least six test modules each build for themselves, this one without a row
+# index. Reuse target: the collected_data fixture in tests/utils/test_skeleton.py, once it
+# is promoted to a shared conftest.
 import numpy as np
 import pandas as pd
 import pytest
+from packaging.version import Version
 
 from deeplabcut.utils.pandas_future_mode import (
     configure_pandas_future_if_enabled,
+)
+
+# Future mode refuses to run outside pandas 2.3.x (e.g. the pandas floor or pandas 3 canary cells).
+pytestmark = pytest.mark.skipif(
+    not Version("2.3") <= Version(pd.__version__) < Version("3"),
+    reason="pandas future mode requires pandas 2.3.x",
 )
 
 # ---------------------------------------------------------------------------

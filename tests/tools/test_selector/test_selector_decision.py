@@ -42,6 +42,20 @@ def test_docs_only(selector):
     assert res.lane_reasons["docs"] == ["category:docs"]
 
 
+@pytest.mark.parametrize(
+    "workflow",
+    [".github/workflows/build-main-docs.yml", ".github/workflows/build-dev-docs.yml"],
+)
+def test_docs_workflow_change_enables_docs_lane(selector, workflow):
+    """Changing a docs build workflow must run that build, not only the full suite."""
+    assert (Path(__file__).resolve().parents[3] / workflow).is_file()
+
+    res = selector.decide([workflow])
+
+    assert_lanes(res, docs=True, full=True)
+    assert "category:docs" in res.reasons
+
+
 def test_full_suite_trigger_pyproject_preserves_docs_lane(selector):
     files = ["pyproject.toml", "docs/index.md"]
     res = selector.decide(files)
