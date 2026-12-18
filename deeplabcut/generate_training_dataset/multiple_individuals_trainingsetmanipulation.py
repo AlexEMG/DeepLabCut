@@ -66,8 +66,8 @@ def format_multianimal_training_data(
     train_data = []
     arrays = labels.to_arrays()
     filenames = arrays.frames
-    multi = arrays.per_individual()  # (frames, individuals, bodyparts, 2)
-    unique = arrays.unique()  # (frames, unique bodyparts, 2)
+    multi = arrays.bodyparts_with_individuals_xy()  # (frames, individuals, bodyparts, 2)
+    unique = arrays.unique_bodyparts_xy()  # (frames, unique bodyparts, 2)
     d = labels.descriptor
     n_animals, n_multibodyparts, n_uniquebodyparts = d.n_individuals, d.n_bodyparts, d.n_unique_bodyparts
     n_bodyparts = n_multibodyparts + n_uniquebodyparts

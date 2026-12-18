@@ -23,7 +23,7 @@ from deeplabcut.modelzoo.generalized_data_converter.datasets.utils import (
     read_image_shape_fast,
 )
 from deeplabcut.utils import auxfun_multianimal, auxiliaryfunctions, conversioncode
-from deeplabcut.utils.labeled_data import read_labeled_data
+from deeplabcut.utils.labeled_data import read_wide_labeled_data
 
 
 def merge_annotateddatasets(cfg):
@@ -41,7 +41,7 @@ def merge_annotateddatasets(cfg):
     for filename in video_filenames:
         file_path = data_path / filename / f"CollectedData_{cfg['scorer']}.h5"
         try:
-            data = read_labeled_data(file_path).to_wide_df()
+            data = read_wide_labeled_data(file_path)
             if data.columns.levels[0][0] != cfg["scorer"]:
                 print(
                     f"{file_path} labeled by a different scorer. "

@@ -370,8 +370,9 @@ class DLCLoader(Loader):
     ) -> dict:
         """Convert DeepLabCut labels to a COCO-like dict.
 
-        Individuals are matched to ``parameters.individuals`` by name. Unique bodyparts are one annotation per image,
-        with category 2, individual ``"single"`` and individual id -1.
+        Individuals are matched to ``parameters.individuals`` by name, or by position when both have exactly one
+        (single-animal labels name dlccore's default individual, the parameters the project's). Unique bodyparts are
+        one annotation per image, with category 2, individual ``"single"`` and individual id -1.
 
         Args:
             project_root: the path to the project root
@@ -382,23 +383,14 @@ class DLCLoader(Loader):
             the coco format data
 
         Raises:
-            ValueError: If the labels are single-animal but the parameters describe a multi-animal project, or the
-                dataframe is not labeled data.
+            ValueError: If the dataframe is not labeled data.
             KeyError: If the parameters name an individual, or unique bodyparts, that the labels do not have.
         """
         labels = df if isinstance(df, LabeledData) else LabeledData.from_wide_df(df)
         descriptor = labels.descriptor
         arrays = labels.to_arrays()
-        per_individual = arrays.per_individual()  # (frames, individuals, bodyparts, 2); likelihood is not in xy
-        unique = arrays.unique()  # (frames, unique bodyparts, 2)
-
-        with_individuals = descriptor.multi_animal
-        if not with_individuals and (len(parameters.individuals) > 1 or len(parameters.unique_bpts) > 0):
-            raise ValueError(
-                "The DataFrame contains single-animal annotations (for a single, "
-                "individual), but the parameters suggest this is a multi-animal project"
-                f": {parameters} (with multiple individuals or unique bodyparts)"
-            )
+        per_individual = arrays.bodyparts_with_individuals_xy()  # (frames, individuals, bodyparts, 2); no likelihood
+        unique = arrays.unique_bodyparts_xy()  # (frames, unique bodyparts, 2)
 
         categories = [
             {
@@ -422,8 +414,9 @@ class DLCLoader(Loader):
 
         if len(parameters.unique_bpts) > 0 and not descriptor.unique_bodyparts:
             raise KeyError(f"The parameters list unique bodyparts {parameters.unique_bpts}; the labels have none.")
-        positions = {}
-        if with_individuals:
+        if descriptor.n_individuals == len(parameters.individuals) == 1:
+            positions = {parameters.individuals[0]: 0}
+        else:
             missing = [idv for idv in parameters.individuals if idv not in descriptor.individuals]
             if missing:
                 raise KeyError(f"The labels have no individuals {missing}; they have {list(descriptor.individuals)}.")
@@ -451,10 +444,8 @@ class DLCLoader(Loader):
                     category_id = 2
                     individual_id = -1
                     raw_keypoints = unique[frame_position]
-                elif with_individuals:
+                else:
                     raw_keypoints = per_individual[frame_position, positions[idv]]
-                else:  # single-animal labels have one individual
-                    raw_keypoints = per_individual[frame_position, 0]
                 keypoints = np.zeros((len(raw_keypoints), 3))
                 keypoints[:, :2] = raw_keypoints
                 is_visible = np.logical_and(

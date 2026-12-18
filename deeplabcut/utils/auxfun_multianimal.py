@@ -31,7 +31,7 @@ import pandas as pd
 
 from deeplabcut.core.trackingutils import TRACK_METHODS
 from deeplabcut.utils import auxiliaryfunctions
-from deeplabcut.utils.labeled_data import read_labeled_data
+from deeplabcut.utils.labeled_data import read_wide_labeled_data
 
 
 def reorder_individuals_in_df(df: pd.DataFrame, order: list) -> pd.DataFrame:
@@ -280,7 +280,7 @@ def convert2_maDLC(config: str | Path, userfeedback=True, forceindividual=None):
 
         if askuser == "y" or askuser == "yes" or askuser == "Ja" or askuser == "ha":  # multilanguage support :)
             fn = folder / ("CollectedData_" + cfg["scorer"])
-            Data = read_labeled_data(fn.with_suffix(".h5")).to_wide_df()
+            Data = read_wide_labeled_data(fn.with_suffix(".h5"))
             imindex = Data.index
 
             print("This is a single animal data set, converting to multi...", folder)
@@ -367,7 +367,7 @@ def convert_single2multiplelegacyAM(config, userfeedback=True, target=None):
 
         if askuser == "y" or askuser == "yes" or askuser == "Ja" or askuser == "ha":  # multilanguage support :)
             fn = folder / ("CollectedData_" + cfg["scorer"])
-            Data = read_labeled_data(fn.with_suffix(".h5")).to_wide_df()
+            Data = read_wide_labeled_data(fn.with_suffix(".h5"))
             imindex = Data.index
 
             if "individuals" in Data.columns.names and (target is None or target == "single"):

@@ -33,7 +33,7 @@ from deeplabcut.utils import (
     conversioncode,
 )
 from deeplabcut.utils.auxfun_videos import VideoReader
-from deeplabcut.utils.labeled_data import read_labeled_data
+from deeplabcut.utils.labeled_data import read_wide_labeled_data
 
 
 def comparevideolistsanddatafolders(config: str | Path):
@@ -673,7 +673,7 @@ def mergeandsplit(config: str | Path | ProjectConfig | dict, trainindex=0, unifo
     fn = str(Path(project_path) / trainingsetfolder / ("CollectedData_" + cfg["scorer"]))
 
     try:
-        data = drop_likelihood_columns(read_labeled_data(fn + ".h5").to_wide_df())
+        data = drop_likelihood_columns(read_wide_labeled_data(fn + ".h5"))
     except FileNotFoundError:
         data = merge_annotateddatasets(
             cfg,

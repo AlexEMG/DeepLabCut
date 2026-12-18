@@ -172,7 +172,7 @@ def test_to_coco_refuses_unique_bodyparts_the_labels_do_not_have(fake_image_shap
         DLCLoader.to_coco(tmp_path, df, params)
 
 
-def test_to_coco_refuses_single_animal_labels_for_a_multi_animal_project(fake_image_shape, tmp_path):
+def test_to_coco_refuses_single_animal_labels_for_several_individuals(fake_image_shape, tmp_path):
     df = pd.DataFrame(
         [[10.0, 11.0]],
         index=pd.MultiIndex.from_tuples(MULTI_FRAMES[:1]),
@@ -180,5 +180,21 @@ def test_to_coco_refuses_single_animal_labels_for_a_multi_animal_project(fake_im
     )
     params = SimpleNamespace(bodyparts=["nose"], unique_bpts=[], individuals=["m1", "m2"])
 
-    with pytest.raises(ValueError, match="single-animal"):
+    with pytest.raises(KeyError, match="m1"):
         DLCLoader.to_coco(tmp_path, df, params)
+
+
+def test_to_coco_matches_one_individual_by_position(fake_image_shape, tmp_path):
+    """Single-animal labels name dlccore's default individual; a single-animal project names its own."""
+    df = pd.DataFrame(
+        [[10.0, 11.0]],
+        index=pd.MultiIndex.from_tuples(MULTI_FRAMES[:1]),
+        columns=pd.MultiIndex.from_product([["me"], ["nose"], ["x", "y"]], names=["scorer", "bodyparts", "coords"]),
+    )
+    params = SimpleNamespace(bodyparts=["nose"], unique_bpts=[], individuals=["individual_1"])
+
+    coco = DLCLoader.to_coco(tmp_path, df, params)
+
+    (annotation,) = coco["annotations"]
+    assert (annotation["individual"], annotation["individual_id"]) == ("individual_1", 0)
+    np.testing.assert_array_equal(annotation["keypoints"], [[10, 11, 2]])
