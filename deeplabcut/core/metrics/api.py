@@ -108,11 +108,14 @@ def compute_metrics(
             }
     """
     data = prepare_evaluation_data(ground_truth, predictions)
-    oks_scores = distance_metrics.compute_oks(
-        data=data,
-        oks_sigma=oks_sigma,
-        oks_bbox_margin=oks_bbox_margin,
-    )
+    # Without keypoints (e.g. only unique bodyparts are evaluated) there is no pose to score with OKS
+    oks_scores = {"mAP": float("nan"), "mAR": float("nan")}
+    if any(gt.shape[1] > 0 for gt in ground_truth.values()):
+        oks_scores = distance_metrics.compute_oks(
+            data=data,
+            oks_sigma=oks_sigma,
+            oks_bbox_margin=oks_bbox_margin,
+        )
 
     data_unique = None
     if unique_bodypart_gt is not None:
