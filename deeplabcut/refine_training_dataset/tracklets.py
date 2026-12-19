@@ -76,17 +76,22 @@ class TrackletManager:
         self.bodyparts = list(bodyparts[mask_multi]) * self.nindividuals + list(bodyparts[mask_single])
 
         # Sort tracklets by length to prioritize greater continuity
-        temp = sorted(tracklets.values(), key=len)
+        temp = sorted(tracklets.items(), key=lambda item: len(item[1]))
         if not len(temp):
             raise OSError("Tracklets are empty.")
 
         # Drop tracklets that are too short
         tracklets_sorted = []
         last_frames = []
-        for tracklet in temp:
+        for key, tracklet in temp:
             last_frames.append(frame_index(list(tracklet)[-1]))
             if len(tracklet) > self.min_tracklet_len:
-                tracklets_sorted.append(tracklet)
+                tracklets_sorted.append(
+                    {
+                        frame: self._to_header_row(pose, mask_single, unique=key == "single")
+                        for frame, pose in tracklet.items()
+                    }
+                )
         self.nframes = max(last_frames) + 1
         self.times = np.arange(self.nframes)
 
@@ -206,6 +211,37 @@ class TrackletManager:
             self.xy = self.data[:, :, :2]
             self.prob = self.data[:, :, 2]
             self.tracklet2id = self.tracklet2bp = [0] * self.data.shape[0]
+
+    @staticmethod
+    def _to_header_row(pose, unique_columns, unique=False):
+        """Returns a frame of a tracklet as one row covering every header column.
+
+        Tracklets hold, per frame, either such a row, the frame's poses as
+        `(n_bodyparts, 3 or more)` arrays (x, y, likelihood and, optionally, identity),
+        or flat rows of x, y and likelihood. Poses and rows of the unique bodyparts are
+        placed in the header columns of the unique bodyparts, and the others in the
+        remaining columns.
+
+        Args:
+            pose: The data of the frame.
+            unique_columns: Boolean mask of the header columns of the unique bodyparts.
+            unique: Whether the frame belongs to the track of the unique bodyparts.
+        """
+        pose = np.asarray(pose)
+        if pose.ndim == 2:
+            pose = pose[:, :3].ravel()
+        unique_columns = np.asarray(unique_columns, dtype=bool)
+        if pose.size == unique_columns.size:
+            return pose
+        columns = unique_columns if unique else ~unique_columns
+        if pose.size != columns.sum():
+            raise ValueError(
+                f"A tracklet frame holds {pose.size} values, which match neither the "
+                f"{unique_columns.size} columns of the header nor the {columns.sum()} columns of its bodyparts."
+            )
+        row = np.full(unique_columns.size, np.nan, np.float16)  # the precision the tracklets are loaded with
+        row[columns] = pose
+        return row
 
     def load_tracklets_from_pickle(self, filename, auto_fill=True):
         self.filename = filename
