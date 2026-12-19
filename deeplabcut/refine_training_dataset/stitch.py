@@ -134,6 +134,8 @@ class Tracklet:
     def identity(self):
         """Return the average predicted identity of all Tracklet detections."""
         try:
+            if np.isnan(self.data[..., 3]).all():
+                return -1
             return mode(
                 self.data[..., 3],
                 axis=None,
@@ -524,7 +526,7 @@ class TrackletStitcher:
                 continue
             inds, data = zip(*[(cls.get_frame_ind(k), v) for k, v in dict_.items()], strict=False)
             inds = np.asarray(inds)
-            data = np.asarray(data)
+            data = cls._stack_frames(data)
             try:
                 nrows, ncols = data.shape
                 data = data.reshape((nrows, ncols // 3, 3))
@@ -539,6 +541,26 @@ class TrackletStitcher:
         class_.header = header
         class_.single = single
         return class_
+
+    @staticmethod
+    def _stack_frames(frames):
+        """Stacks the poses of a tracklet's frames.
+
+        Tracklets written before the skeleton tracker's predictions were stored in the
+        layout of the animals' poses hold them as flat rows of x, y and likelihood, among
+        frames holding `(n_bodyparts, n_columns)` poses. Such rows are reshaped to match,
+        with no ID (NaN).
+        """
+        frames = [np.asarray(frame) for frame in frames]
+        shapes = {frame.shape for frame in frames if frame.ndim == 2}
+        if len(shapes) == 1:
+            n_bodyparts, n_columns = shapes.pop()
+            for i, frame in enumerate(frames):
+                if frame.ndim == 1 and frame.size == 3 * n_bodyparts and n_columns >= 3:
+                    pose = np.full((n_bodyparts, n_columns), np.nan)
+                    pose[:, :3] = frame.reshape(n_bodyparts, 3)
+                    frames[i] = pose
+        return np.asarray(frames)
 
     @staticmethod
     def get_frame_ind(s):
@@ -1162,7 +1184,8 @@ def stitch_tracklets(
             if with_id and weight_func is None:
                 # Add in identity weighing before building the graph
                 def current_weight_func(t1, t2, stitcher=stitcher):
-                    w = 0.01 if t1.identity == t2.identity else 1
+                    identity = t1.identity
+                    w = 0.01 if identity != -1 and identity == t2.identity else 1
                     return w * stitcher.calculate_edge_weight(t1, t2)
 
             if transformer_checkpoint:

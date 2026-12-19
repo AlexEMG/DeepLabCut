@@ -6,6 +6,7 @@ import pytest
 
 from deeplabcut.core import trackingutils
 from deeplabcut.pose_estimation_pytorch.apis.tracklets import build_tracklets
+from deeplabcut.refine_training_dataset.stitch import TrackletStitcher
 
 
 @pytest.mark.parametrize(
@@ -209,3 +210,33 @@ def test_build_tracklets_allows_ignoring_every_bodypart_without_geometric_tracki
     )
 
     assert "header" in tracklets
+
+
+@pytest.mark.parametrize("ignore_bodyparts", [None, ["d"]])
+def test_build_tracklets_stores_skeleton_predictions_like_assemblies(ignore_bodyparts):
+    """Frames where a skeleton tracker matched no animal hold its prediction in the
+    layout of the assemblies, so the tracklets can be stitched."""
+    assemblies = _synthetic_assemblies(4, num_frames=4)
+    assemblies[2] = assemblies[2][:1]  # the second animal is missed in frame 2
+    tracklets = build_tracklets(
+        assemblies_data=assemblies,
+        track_method="skeleton",
+        inference_cfg={**TRACKING_CFG, "max_age": 5},
+        joints=["a", "b", "c", "d"],
+        scorer="DLC",
+        num_frames=4,
+        ignore_bodyparts=ignore_bodyparts,
+    )
+
+    poses = [pose for key, track in tracklets.items() if key not in ("header", "single") for pose in track.values()]
+    assert {np.shape(pose) for pose in poses} == {(4, 4)}
+    predicted = [pose for pose in poses if np.nanmax(pose[:, 2]) == 1]  # assemblies have a score of 0.9
+    assert len(predicted) == 1
+    tracked = [0, 1, 2] if ignore_bodyparts else [0, 1, 2, 3]
+    np.testing.assert_array_equal(predicted[0][tracked, 2], 1)
+    assert np.isnan(predicted[0][:, 3]).all()
+    assert np.isfinite(predicted[0][tracked, :2]).all()
+    if ignore_bodyparts:
+        assert np.isnan(predicted[0][3, :3]).all()
+
+    TrackletStitcher.from_dict_of_dict(dict(tracklets), n_tracks=2, min_length=3)
